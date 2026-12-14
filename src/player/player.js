@@ -1,5 +1,7 @@
 const btn = document.querySelector('#toggle');
 const info = document.querySelector('#status');
+const computerName = info.dataset.computer || 'your computer';
+const playingStatus = 'Playing from ' + computerName;
 const settings = document.querySelector('#settings');
 const options = document.querySelector('#options');
 settings.onclick = () => {
@@ -15,19 +17,35 @@ document.querySelector('#done').onclick = () => {
 const transport = document.querySelector('#transport');
 const audio = document.querySelector('audio');
 let ws, pc, ctx, timer, player;
+audio.onplaying = audio.onpause = showRTCStatus;
 const resumeAudio = document.querySelector('#resumeAudio');
 resumeAudio.onclick = () => ctx?.resume().catch(() => {});
 const report = document.querySelector('#report');
 const adaptive = () => transport.value !== 'rtc';
 const stats = document.querySelector('#stats');
+const showStats = document.querySelector('#showStats');
+const statsKey = 'anyspeaker.showStats';
+try {
+  showStats.checked = localStorage.getItem(statsKey) === 'true';
+} catch {
+  showStats.checked = false;
+}
+stats.hidden = !showStats.checked;
+showStats.onchange = () => {
+  stats.hidden = !showStats.checked;
+  try {
+    localStorage.setItem(statsKey, String(showStats.checked));
+  } catch {
+    // Private browsing may only allow the setting to last for this page.
+  }
+};
 const guidance = document.querySelector('#guidance');
 const normalGuidance = guidance.textContent;
 
 function setAction(label) {
   btn.textContent = label;
   btn.classList.toggle('stop', label === 'Stop');
-  transport.disabled = presets.disabled = label !== 'Play';
-  showPreset()
+  presetHint.hidden = label !== 'Play';
 }
 let warningShown = false;
 
@@ -64,7 +82,6 @@ const codec = document.querySelector('#codec');
 const opus = document.querySelector('#opus');
 const rtcNote = document.querySelector('#rtcNote'), rtcGuidance = rtcNote.textContent;
 const eq = document.querySelector('#eq'), musicNote = document.querySelector('#musicNote');
-const presets = document.querySelector('#presets');
 const presetHint = document.querySelector('#presetHint');
 const modes = [
   {id:'auto', connection:'rtc', codec:'music', buffer:'48',
@@ -86,14 +103,30 @@ function showPreset() {
     document.querySelector('#' + mode.id).checked = matches;
     if (matches) description = mode.hint;
   }
-  presetHint.textContent = presets.disabled ? 'Stop playback to change presets.' : description;
+  presetHint.textContent = description;
+}
+
+const audioError = 'Audio could not start. Try opening the link directly in your browser.';
+function restartPlayback() {
+  if (!ws && !reconnect) return;
+  stop();
+  attempts = 0;
+  // Unlock Web Audio in the tap gesture, before waiting for the old stream to close.
+  if (adaptive()) {
+    try {
+      ctx = output();
+    } catch {
+      return stop(audioError)
+    }
+  }
+  scheduleResume('Switching playback…', 400);
 }
 
 for (const mode of modes) {
   const radio = document.querySelector('#' + mode.id);
   radio.disabled = mode.connection === 'rtc' && typeof RTCPeerConnection !== 'function';
   radio.onchange = () => {
-    if (presets.disabled || radio.disabled || !radio.checked) return;
+    if (radio.disabled || !radio.checked) return;
     transport.value = mode.connection;
     codec.value = mode.codec;
     buffer.value = mode.buffer;
@@ -102,14 +135,12 @@ for (const mode of modes) {
   };
 }
 eq.checked = false;
-eq.onchange = () => {
-  if (ws || reconnect) stop('Speaker EQ changed. Select Play to restart.')
-};
+eq.onchange = restartPlayback;
 
 function videoNote() {
   document.querySelector('#videoNote').hidden = !adaptive() || buffer.value !== '48'
 }
-transport.onchange = () => {
+function showTransport() {
   musicNote.hidden = true;
   codec.parentElement.hidden = buffer.parentElement.hidden = codec.disabled = buffer.disabled =
       !adaptive();
@@ -118,19 +149,23 @@ transport.onchange = () => {
   opus.parentElement.hidden = opus.disabled = adaptive();
   videoNote();
   showPreset()
+}
+transport.onchange = () => {
+  showTransport();
+  restartPlayback()
 };
 codec.onchange = opus.onchange = () => {
   musicNote.hidden = true;
   showPreset();
-  if (ws || reconnect) stop('Audio changed. Select Play to restart.')
+  restartPlayback()
 };
 buffer.onchange = () => {
   videoNote();
   showPreset();
-  if (ws || reconnect) stop('Buffer changed. Select Play to restart.')
+  restartPlayback()
 };
 if (typeof RTCPeerConnection !== 'function') transport.value = 'adaptive';
-transport.onchange();
+showTransport();
 
 const share = document.querySelector('#share'),
       shareStatus = document.querySelector('#shareStatus');
@@ -286,7 +321,7 @@ function stop(msg = 'Stopped') {
 
 function selectAdaptive() {
   transport.value = 'adaptive';
-  transport.onchange();
+  showTransport();
   rtcNote.textContent = 'WebRTC unavailable. Using Adaptive.';
   rtcNote.hidden = false;
 }
@@ -315,6 +350,7 @@ function play(resuming) {
     return stop()
   }
   report.textContent = 'Measuring…';
+  document.querySelector('#outputHint').hidden = true;
   stats.dataset.stream = '';
   setAction('Cancel');
   info.textContent = 'Connecting…';
@@ -353,7 +389,7 @@ function play(resuming) {
       }
     }
     if (adaptive()) {
-      ctx = output();
+      ctx ??= output();
       player = new Playout(ctx, Number(buffer.value));
       const local = ctx;
       player.setHidden(document.hidden);
@@ -427,7 +463,7 @@ function play(resuming) {
           stats.dataset.stream = rate + ' kbps · ' + ms(player.queued) + ' queued';
           report.textContent = diagnostics(player)
         } else {
-          stats.dataset.stream = opus.selectedOptions[0].textContent + ' target';
+          stats.dataset.stream = 'WebRTC · ' + opus.selectedOptions[0].textContent + ' target';
           rtcStats(pc, health, elapsed, resync)
         }
       }, 2000);
@@ -485,7 +521,7 @@ function play(resuming) {
     };
   } catch {
     if (adaptive())
-      stop('Audio could not start. Try opening the link directly in your browser.');
+      stop(audioError);
     else
       fallbackRTC()
   }

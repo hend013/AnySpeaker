@@ -199,6 +199,11 @@ function recoverRTC(peer) {
   lost(ws);
 }
 
+function showRTCStatus() {
+  if (pc?.connectionState !== 'connected') return;
+  info.textContent = audio.controls && audio.paused ? 'Use the audio control to play' : playingStatus;
+}
+
 function monitorRTC(peer) {
   const health = {
     packets: 0,
@@ -220,7 +225,7 @@ function monitorRTC(peer) {
     audio.play().catch(() => {
       if (peer === pc) {
         audio.controls = true;
-        info.textContent = 'Use the audio control to play'
+        showRTCStatus()
       }
     });
   };
@@ -231,7 +236,7 @@ function monitorRTC(peer) {
       clearTimeout(disconnectTimer);
       clearTimeout(timer);
       health.progressAt = performance.now();
-      info.textContent = audio.controls ? 'Use the audio control to play' : 'Playing · WebRTC';
+      showRTCStatus();
     } else if (peer.connectionState === 'failed') {
       if (health.progressAt === null)
         fallbackRTC();

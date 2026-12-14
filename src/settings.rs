@@ -1,7 +1,8 @@
 //! Desktop-only settings. Maintenance actions never enter the phone protocol.
 use crate::{
+    protocol::PROJECT,
     session::{self, State},
-    update::{self, Access, Action, Check, PROJECT, VERSION},
+    update::{self, Access, Action, Check, VERSION},
     Result,
 };
 use gtk::{prelude::*, Align, Orientation, ResponseType};
@@ -57,16 +58,7 @@ pub fn button(
     menu.add(&hint);
     menu.add(&gtk::Separator::new(Orientation::Horizontal));
 
-    let about = gtk::Box::new(Orientation::Horizontal, 12);
-    about.add(&heading("AnySpeaker"));
-    let version = gtk::Label::new(Some(&format!("Version {VERSION}")));
-    version.style_context().add_class("caption");
-    about.pack_end(&version, false, false, 0);
-    menu.add(&about);
-    let github = gtk::LinkButton::with_label(PROJECT, "GitHub · hend013/AnySpeaker ↗");
-    github.set_halign(Align::Start);
-    menu.add(&github);
-
+    menu.add(&heading("AnySpeaker"));
     let folder = session::diagnostics_directory();
     let logs = menu_item("Open diagnostics folder", "folder-open-symbolic");
     logs.set_widget_name("open-diagnostics");
@@ -91,13 +83,13 @@ pub fn button(
         );
     });
     menu.add(&logs);
+    menu.add(&gtk::Separator::new(Orientation::Horizontal));
     for (label, icon, remove) in [
-        ("Check for updates…", "view-refresh-symbolic", false),
         ("Uninstall AnySpeaker…", "edit-delete-symbolic", true),
+        ("Check for updates…", "view-refresh-symbolic", false),
     ] {
         let item = menu_item(label, icon);
         if remove {
-            menu.add(&gtk::Separator::new(Orientation::Horizontal));
             item.style_context().add_class("remove");
         }
         let parent = window.downgrade();
@@ -134,6 +126,11 @@ pub fn button(
         });
         menu.add(&item);
     }
+    let version = gtk::LinkButton::with_label(PROJECT, &format!("Version {VERSION}"));
+    version.set_widget_name("project-link");
+    version.set_halign(Align::Center);
+    version.set_tooltip_text(Some("Open hend013/AnySpeaker on GitHub"));
+    menu.add(&version);
     menu.show_all();
     popover.add(&menu);
     button.set_popover(Some(&popover));

@@ -261,22 +261,27 @@ async fn browser_playback(tcp_only: bool) {
     let probe = r#"
 <script>
 document.getElementById('toggle').click();
+const presetsToTry=TCP_ONLY ? [] : ['video','music','smooth','auto'];
 const rtcProbe=setInterval(async()=>{
-    if(TCP_ONLY){
-        if(!pc && player?.lastSeq>=20 && lastSound>0 && transport.value==='adaptive'){
-            clearInterval(rtcProbe);
-            fetch('http://REPORTER/received',{mode:'no-cors'});
-        }
-        return;
+    if(!info.dataset.computer || info.textContent!=='Playing from '+info.dataset.computer)return;
+    if(!presetHint.hidden || btn.textContent!=='Stop')return;
+    if(!TCP_ONLY && (presetsToTry.length===4 || !presetsToTry.length)){
+        if(!pc)return;
+        const peer=pc, data=await peer.getStats();
+        if(pc!==peer || ![...data.values()].some(r=>r.type==='inbound-rtp' && r.kind==='audio' &&
+            r.packetsReceived>=20 && r.totalAudioEnergy>0))return;
+    }else if(pc || !(player?.lastSeq>=20 && lastSound>0 && transport.value==='adaptive'))return;
+    if(presetsToTry.length===4){
+        if(!stats.textContent || stats.offsetHeight || showStats.checked)return;
+        const before=ws;
+        showStats.click();
+        if(!stats.offsetHeight || share.checked || ws!==before)return;
+        showStats.click();
+        if(stats.offsetHeight)return;
     }
-    if(!pc)return;
-    const stats=await pc.getStats();
-    for(const report of stats.values()){
-        if(report.type==='inbound-rtp' && report.kind==='audio' && report.packetsReceived>=20 && report.totalAudioEnergy>0){
-            clearInterval(rtcProbe);
-            fetch('http://REPORTER/received',{mode:'no-cors'});
-        }
-    }
+    if(presetsToTry.length)return document.getElementById(presetsToTry.shift()).click();
+    clearInterval(rtcProbe);
+    fetch('http://REPORTER/received',{mode:'no-cors'});
 },200);
 </script>"#;
     let page = player_page()

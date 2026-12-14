@@ -67,7 +67,7 @@ The installer chooses the integrated GTK app when its dependencies are available
 
 Find **AnySpeaker** in the applications menu. Both Linux builds support the [desktop icon](#bring-the-window-back). The GTK app also includes PipeWire controls and Wi-Fi priority.
 
-In the GTK app, open the **Settings** gear at the top right to see the version number and open [hend013/AnySpeaker on GitHub](https://github.com/hend013/AnySpeaker).
+In the desktop app, open **Settings** and click the version number at the bottom of the menu to open [hend013/AnySpeaker on GitHub](https://github.com/hend013/AnySpeaker).
 
 Choose **Check for updates** to contact GitHub. If the project is private, select **Use GitHub CLI** with an account that has access. This requires `gh` and a prior `gh auth login`. Checks are manual. The app sends no pairing links, audio or diagnostics to GitHub.
 
@@ -87,7 +87,7 @@ Use **−** to minimise the desktop window while audio keeps playing. The deskto
 
 ## Choosing playback settings
 
-Choose a preset on your phone before you tap **Play**. To change presets, tap **Stop**, choose another one and tap **Play** again. Presets leave your speaker EQ and diagnostics choices alone.
+Choose a preset before you tap **Play** or switch while listening. When you switch during playback, the player reconnects automatically after a short pause. Audio may briefly return to your computer. Tap **Cancel** to stop the switch. Presets leave your speaker EQ and diagnostics choices alone.
 
 | Preset | When to choose it | Settings |
 | --- | --- | --- |
@@ -95,6 +95,8 @@ Choose a preset on your phone before you tap **Play**. To change presets, tap **
 | **Video** | Voices sound out of sync with the picture. Late audio may skip to catch up. | Adaptive · Opus at 192 kbps · Video sync (48 ms) |
 | **Music** | You want lossless stereo and have a strong Wi-Fi signal. | Adaptive · 16-bit FLAC · Balanced (125 ms) |
 | **Smooth** | Audio cuts out and you can accept a little more delay. | Adaptive · Opus at 192 kbps · Smooth (190 ms) |
+
+During playback, the player shows the name of the computer sending audio. Turn on **Settings → Show playback stats** to see bitrate, network round trip time and, for Adaptive, queued audio and gaps below the computer name. This setting starts off. The browser remembers your choice for this address when local storage is available. Showing stats does not enable diagnostic sharing.
 
 On Linux, the GTK app starts with PipeWire’s PulseAudio compatibility layer on every launch. To try direct capture, stop playback, open the **Settings** gear at the top right and tick **Direct PipeWire capture** under **Advanced capture**. Untick it to switch back. Changes apply the next time you select **Play**.
 
@@ -104,13 +106,13 @@ The page and WebSocket use the existing TCP port 8090. WebRTC uses UDP 8090 on t
 
 ### Watching singers or spoken video
 
-Start with **Auto** and the default desktop capture setting. To compare Auto with Adaptive Opus, stop playback and choose **Video**. Both use 10 ms stereo packets. Video sync starts with a small queue and holds a little more audio when delivery becomes uneven. It drops stale audio after a long stall so the sound can catch up to the picture. If you hear gaps and uninterrupted music matters more, try **Balanced** or **Smooth**.
+Start with **Auto** and the default desktop capture setting. To compare Auto with Adaptive Opus, tap **Video** while listening. Both use 10 ms stereo packets. Video sync starts with a small queue and holds a little more audio when delivery becomes uneven. It drops stale audio after a long stall so the sound can catch up to the picture. If you hear gaps and uninterrupted music matters more, try **Balanced** or **Smooth**.
 
 For a quick check, open [the sync test](sync.html) on the PC while streaming. Click **Start sync check**. If the tick follows the dot crossing the line, advance the tick until they match. This estimates the offset by ear. It only changes the test. For a video player that supports audio offsets, try advancing the audio by that amount and fine-tune it against the actual video. AnySpeaker captures desktop sound and has no access to the video's timestamps.
 
 ### Audio quality
 
-On the phone, open **Settings → Advanced playback**. Under **Connection**, choose **WebRTC · Opus** to adjust **Audio quality**, or **Adaptive** to set **Audio format** and **Buffer**. If your choices differ from all four presets, the player shows **Custom playback**. Changing the audio or buffer during playback stops the stream. Select **Done**, then **Play** to start with the new settings. All modes use stereo at 48 kHz. The data rates below exclude network overhead.
+On the phone, open **Settings → Advanced playback**. Under **Connection**, choose **WebRTC · Opus** to adjust **Audio quality**, or **Adaptive** to set **Audio format** and **Buffer**. If your choices differ from all four presets, the player shows **Custom playback** when idle. Changing these settings while listening automatically restarts playback. All modes use stereo at 48 kHz. The data rates below exclude network overhead.
 
 | Connection | Audio | Data rate | When to use it |
 | --- | --- | ---: | --- |
@@ -121,7 +123,7 @@ On the phone, open **Settings → Advanced playback**. Under **Connection**, cho
 | Adaptive | 24-bit PCM | 2.304 Mbps | Uncompressed audio for sources with more than 16 bits of precision. Needs the most bandwidth. |
 | WebRTC · Opus | Opus · 128, 256 or 320 kbps | Selected target | Defaults to 256 kbps for music. Lower it to reduce traffic or try 320 kbps on a stable network. |
 
-**Speaker EQ · Clear vocals** is optional and starts off. Turn it on before selecting Play, or select Play again after changing it during playback. The PC reduces low bass and gently emphasises the vocal range around 1.9–3.8 kHz, with a little extra headroom. It can sound quieter. The filter is applied before encoding on both transports. Leave it off for an unfiltered source or if your music app already applies EQ. The local speaker test tone bypasses this filter.
+**Speaker EQ · Clear vocals** is optional and starts off. Switching it on or off while listening automatically restarts playback. The PC reduces low bass and gently emphasises the vocal range around 1.9–3.8 kHz, with a little extra headroom. It can sound quieter. The filter is applied before encoding on both transports. Leave it off for an unfiltered source or if your music app already applies EQ. The local speaker test tone bypasses this filter.
 
 For 24-bit PCM the PC requests floating-point capture and packs the samples as signed 24-bit values. Higher bit depth cannot recover detail lost in the source. FLAC is lossless between the encoder and decoder. Playback can still change the samples through clock correction, resampling, volume adjustment and your device’s audio hardware.
 
@@ -154,7 +156,7 @@ When the desktop visualiser goes from active to silent, the player checks for a 
 
 Recovery reconnects the media on the same private socket, skipping old audio. This can cause a brief pause. The desktop keeps the same output and listener during recovery. Automatic resync requires active playback, a visible page and receiver statistics. It is limited to once per minute per connection. The regular recovery and fallback rules still apply if setup fails.
 
-If the browser pauses audio, use the playback control or **Resume audio**. You can switch back to WebRTC after stopping the stream.
+If the browser pauses audio, use the playback control or **Resume audio**. Tap **Auto** to try WebRTC again.
 
 ## Linux GTK network readings
 

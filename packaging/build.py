@@ -39,6 +39,7 @@ def source_files():
         *HELP_FILES, "README.md", "docs/CONTRIBUTING.md", "docs/PACKAGING.md",
         "docs/PROTOCOL.md", "docs/RELEASE.md",
         "docs/screenshots/linux.png", "docs/screenshots/player.png",
+        "docs/badges/ko-fi.png", "docs/badges/buy-me-a-coffee.png",
         "Cargo.toml", "Cargo.lock", "portable/Cargo.toml", "portable/Cargo.lock",
         "portable/build.rs", "install.sh", "uninstall.sh",
         "assets/anyspeaker.png", "assets/anyspeaker.svg", "assets/anyspeaker-wordmark.svg",
@@ -258,6 +259,12 @@ def build(target):
         dest.mkdir()
         if target == "source":
             copy_files(dest, sorted(source_files()))
+            # The recording is repository-only. Keep the offline instructions and screenshots.
+            readme = dest / "README.md"
+            before, demo, rest = readme.read_text(encoding="utf-8").partition("<!-- demo:start -->")
+            if demo:
+                _, after = rest.split("<!-- demo:end -->", 1)
+                readme.write_text(before + after.lstrip("\n"), encoding="utf-8")
         else:
             copy_files(dest / "support" if target == "linux" else dest, HELP_FILES)
             if target == "macos":

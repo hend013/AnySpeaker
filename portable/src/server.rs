@@ -128,7 +128,8 @@ pub async fn start(ip: Ipv4Addr, control: Control) -> Result<String> {
 }
 
 fn player_page() -> String {
-    player::page(cfg!(any(windows, target_os = "macos")))
+    let mirrors_audio = cfg!(any(windows, target_os = "macos"));
+    player::page(mirrors_audio, &gethostname::gethostname().to_string_lossy())
 }
 
 fn launch(

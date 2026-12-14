@@ -6,7 +6,6 @@ use serde::Deserialize;
 use soup::prelude::SessionExt;
 use std::{env, fs, os::unix::process::CommandExt, path::PathBuf, process::Command};
 
-pub const PROJECT: &str = "https://github.com/hend013/AnySpeaker";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const API: &str = "repos/hend013/AnySpeaker/releases";
 const ARCHIVE: &str = "AnySpeaker-linux-x64.tar.gz";

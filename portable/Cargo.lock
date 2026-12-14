@@ -129,6 +129,7 @@ dependencies = [
  "eframe",
  "flacenc",
  "futures-util",
+ "gethostname",
  "gio",
  "if-addrs",
  "image",

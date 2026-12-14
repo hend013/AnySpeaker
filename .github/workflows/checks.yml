@@ -37,7 +37,7 @@ jobs:
       - name: Check source ZIP against the checkout
         shell: bash
         run: |
-          diff -u <(git ls-files | sort) <(unzip -Z1 dist/*-source.zip | cut -d/ -f2- | sort)
+          diff -u <(git ls-files -- ':(exclude,attr:export-ignore)' | sort) <(unzip -Z1 dist/*-source.zip | cut -d/ -f2- | sort)
       - name: Check Rust formatting
         run: |
           cargo fmt --check

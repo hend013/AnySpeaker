@@ -18,6 +18,7 @@ for(const id of ['transport','codec','buffer','opus']){
  }});
 }
 get('#guidance').textContent=html.match(/id="guidance"[^>]*>([^<]+)/)[1];
+get('#status').dataset.computer='Studio-PC';
 let fetchMode='fail',finishLoad,playedFrames=0,bufferSeconds=.03;
 const rx={packetsLost:0,silentConcealedSamples:0,packetsDiscarded:0,concealedSamples:0,concealmentEvents:0,jitter:0.006};
 get('audio').play=async()=>{};
@@ -78,6 +79,8 @@ function reports(){
 }
 async function test(){
  assert.equal(get('#share').checked,false);
+ const stats=get('#stats'),showStats=get('#showStats');
+ assert(!showStats.checked && stats.hidden);
  assert(get('#auto').checked);
  get('#settings').click();
  assert(get('#options').open);
@@ -120,16 +123,43 @@ async function test(){
  assert.equal(hints.requested,10);
  get('#toggle').click();await socket.onopen();
  assert.equal(socket.message,'rtc256');
+ peer.change('connected');
+ assert.equal(get('#status').textContent,'Playing from Studio-PC');
+ assert(get('#presetHint').hidden && !get('#presets').disabled && !get('#transport').disabled);
+ clock+=2;await heartbeat();
+ assert(stats.hidden && stats.textContent.includes('WebRTC'));
+ const live=socket;
+ showStats.checked=true;showStats.onchange();
+ assert(!stats.hidden && !get('#share').checked);
+ showStats.checked=false;showStats.onchange();
+ assert(stats.hidden && socket===live && !socket.messages.includes('diag:on'));
+ const audio=get('audio');
+ audio.controls=audio.paused=true;audio.onpause();
+ assert.equal(get('#status').textContent,'Use the audio control to play');
+ audio.paused=false;audio.onplaying();
+ assert.equal(get('#status').textContent,'Playing from Studio-PC');
  await socket.onmessage({data:'v=0\r\n'});
  assert.equal(socket.message,'v=0\r\na=rtpmap:96 opus/48000/2\r\na=fmtp:96 minptime=10;useinbandfec=1;stereo=1\r\n');
  assert.equal(context.stereoAnswer('v=0\r\na=rtpmap:111 OPUS/48000/2\r\n'),'v=0\r\na=rtpmap:111 OPUS/48000/2\r\na=fmtp:111 stereo=1\r\n');
  get('#toggle').click();
+ assert.equal(get('#status').textContent,'Stopped');
+ assert(!get('#presetHint').hidden && !stats.textContent);
  get('#transport').value='adaptive';get('#transport').onchange();
  const guidance=get('#guidance');
  assert.match(guidance.textContent,/foreground/);
  get('#toggle').click();await socket.onopen();
  assert.equal(socket.message,'video:ima');
  assert.equal(get('#musicNote').hidden,false);
+ const block=new ArrayBuffer(24+512),header=new DataView(block);
+ for(let i=0;i<150;i++){
+   clock=i*505/48000;
+   header.setUint32(0,Math.round(clock*1000),true);
+   header.setUint32(8,i,true);
+   header.setInt16(24,i<40?500:0,true);
+   await socket.onmessage({data:block});
+   if(i===30)assert.equal(get('#status').textContent,'Playing from Studio-PC');
+ }
+ assert.equal(get('#status').textContent,'Connected · Studio-PC is sending silence');
  socket.onclose({code:1006});
  runTimer(1500);socket.onopen();assert.equal(socket.message,'resume:video:ima');
  socket.onclose({code:4001});assert.equal(timers.size,0);
@@ -151,7 +181,7 @@ async function test(){
    assert(!get('#auto').checked && get('#'+id).checked);
    get('#toggle').click();await socket.onopen();
    assert.equal(socket.message,wire);
-   assert(get('#presets').disabled);
+   assert(!get('#presets').disabled && get('#presetHint').hidden);
    get('#settings').click();get('#done').click();
    assert.equal(socket.readyState,1);
    get('#toggle').click();
@@ -170,6 +200,36 @@ async function test(){
  assert.equal(socket.message,'resume:eq:video:music');
  get('#eq').checked=false;get('#eq').onchange();
  assert.equal(socket.readyState,3);
+ runTimer(400);await socket.onopen();
+ assert.equal(socket.message,'resume:video:music');
+ consent(true);
+ choose('music');choose('smooth');choose('auto');
+ assert.equal(get('#toggle').textContent,'Cancel');
+ assert.equal(timers.size,1);
+ runTimer(400);await socket.onopen();
+ assert.deepEqual(socket.messages,['resume:rtc256','diag:on']);
+ peer.change('connected');
+ assert.equal(get('#status').textContent,'Playing from Studio-PC');
+ assert(get('#presetHint').hidden && stats.hidden);
+ consent(false);
+ get('#opus').value='rtc320';get('#opus').onchange();
+ runTimer(400);await socket.onopen();
+ assert.equal(socket.message,'resume:rtc320');
+ get('#transport').value='adaptive';get('#transport').onchange();
+ get('#codec').value='pcm';get('#codec').onchange();
+ get('#buffer').value='125';get('#buffer').onchange();
+ runTimer(400);await socket.onopen();
+ assert.equal(socket.message,'resume:pcm');
+ socket.onclose({code:4001});
+ assert.equal(timers.size,0);
+ choose('video');
+ assert.equal(get('#toggle').textContent,'Play');
+ get('#toggle').click();await socket.onopen();
+ choose('music');get('#toggle').click();
+ assert.equal(timers.size,0);
+ assert.equal(get('#toggle').textContent,'Play');
+ choose('video');
+ console.log('Live preset changes, playback settings, private stats, Cancel and desktop Stop passed');
  for(const mode of ['music','ima','pcm24','flac','pcm']){
    clock=0;startTimes=[];playedFrames=0;
    get('#codec').value=mode;get('#toggle').click();await socket.onopen();
@@ -354,7 +414,7 @@ async function test(){
    assert.equal(get('#toggle').textContent,'Cancel');
    peer.change('connected');await heartbeat();
    assert.equal(get('#toggle').textContent,'Stop');
-   assert.match(get('#stats').textContent,new RegExp(rate+' kbps target'));
+   assert.match(get('#stats').textContent,new RegExp('WebRTC · Opus · '+rate+' kbps target'));
    socket.onclose({code:1006});runTimer(1500);socket.onopen();
    assert.equal(socket.message,'resume:'+mode);
    get('#toggle').click();

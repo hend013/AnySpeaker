@@ -17,6 +17,16 @@ fn find_button(widget: &gtk::Widget, name: &str) -> Option<gtk::Button> {
         .find_map(|child| find_button(child, name))
 }
 
+fn menu_labels(widget: &gtk::Widget, labels: &mut Vec<String>) {
+    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+        labels.push(label.text().to_string());
+    } else if let Some(container) = widget.downcast_ref::<gtk::Container>() {
+        for child in container.children() {
+            menu_labels(&child, labels);
+        }
+    }
+}
+
 async fn until(mut done: impl FnMut() -> bool) {
     let start = Instant::now();
     while !done() {
@@ -96,6 +106,22 @@ fn desktop_session() {
     let stop_button = find_button(window.upcast_ref(), "stop-stream").unwrap();
     let menu = native.ancestor(gtk::Popover::static_type()).unwrap();
     assert_eq!(menu.widget_name(), "settings-menu");
+    let mut labels = Vec::new();
+    menu_labels(&menu, &mut labels);
+    assert!(labels.ends_with(&[
+        "Uninstall AnySpeaker…".into(),
+        "Check for updates…".into(),
+        format!("Version {}", crate::update::VERSION),
+    ]));
+    let version = find_button(&menu, "project-link")
+        .unwrap()
+        .downcast::<gtk::LinkButton>()
+        .unwrap();
+    assert_eq!(version.uri().as_deref(), Some(protocol::PROJECT));
+    assert_eq!(
+        version.label().as_deref(),
+        labels.last().map(String::as_str)
+    );
     let logs = find_button(&menu, "open-diagnostics").unwrap();
     assert!(!logs.is_sensitive());
     assert!(priority.ancestor(gtk::Popover::static_type()).is_none());

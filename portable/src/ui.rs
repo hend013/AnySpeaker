@@ -34,6 +34,7 @@ pub fn run(control: Control, link: Result<String>) -> eframe::Result<()> {
             let mut visuals = egui::Visuals::dark();
             cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
             visuals.panel_fill = CANVAS;
+            visuals.hyperlink_color = ACCENT;
             visuals.override_text_color = Some(INK);
             visuals.selection.bg_fill = Color32::from_rgb(120, 64, 34);
             cc.egui_ctx.set_visuals_of(egui::Theme::Dark, visuals);
@@ -108,8 +109,6 @@ fn visualizer(ui: &mut egui::Ui, levels: &mut [f32; 40], target: [u8; 40]) {
 
 fn settings(ui: &mut egui::Ui) {
     ui.menu_button(RichText::new("⚙").size(21.), |ui| {
-        ui.label(format!("AnySpeaker {}", env!("CARGO_PKG_VERSION")));
-        ui.separator();
         let folder = crate::directory().filter(|dir| dir.join(crate::report::FILE).is_file());
         if ui
             .add_enabled(folder.is_some(), Button::new("Open diagnostics folder"))
@@ -126,6 +125,11 @@ fn settings(ui: &mut egui::Ui) {
             if let Some(path) = folder {
                 let _ = std::process::Command::new(opener).arg(path).spawn();
             }
+            ui.close();
+        }
+        ui.separator();
+        let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+        if ui.hyperlink_to(version, crate::protocol::PROJECT).clicked() {
             ui.close();
         }
     })

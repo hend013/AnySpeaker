@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <strong><a href="#download-anyspeaker">Download for Windows, Mac or Linux</a></strong>
+  <strong><a href="#download-anyspeaker">Download for Windows, Mac or Linux</a></strong> · <a href="#quick-start">See how to connect</a>
 </p>
 
 <p align="center">
@@ -55,6 +55,14 @@ Connect your phone and computer to the **same trusted local network**. Both can 
 
 Select **Stop** on either device when you’re done. On Linux, sound switches back to your computer. On Windows and Mac, you’ll hear it on both devices while streaming.
 
+<!-- demo:start -->
+<p align="center">
+  <a href="docs/demo/anyspeaker.mp4"><img src="docs/demo/anyspeaker.gif" width="800" alt="Open AnySpeaker on the computer, scan its QR code with your phone, open the link and tap Play. Both devices show the music playing."></a><br>
+  <strong><a href="docs/demo/anyspeaker.mp4">Watch the demo (16s, silent MP4)</a></strong><br>
+  <sub>The camera view is illustrated. To connect, scan the QR code in your own AnySpeaker window.</sub>
+</p>
+<!-- demo:end -->
+
 ### What stays on your network?
 
 **Nothing from your AnySpeaker listening session leaves your network.** Your computer serves the player directly to your browser. Pairing, audio, playback controls and any diagnostics you choose to share stay between your devices. You can pair and listen without internet access.
@@ -65,7 +73,7 @@ If you choose **Check for updates** in the Linux GTK app, it contacts GitHub. Th
 
 ## Playback
 
-Start with **Auto**. To try another preset, tap **Stop** on your phone, pick a preset and tap **Play** again.
+Start with **Auto**. Tap another preset while listening and playback resumes automatically after a short pause.
 
 | What’s happening | What I’d try |
 | --- | --- |
@@ -74,7 +82,7 @@ Start with **Auto**. To try another preset, tap **Stop** on your phone, pick a p
 | Audio keeps cutting out | Try **Smooth**. It adds a little delay to help with dropouts. |
 | Dialogue is hard to hear | Turn on **Speaker EQ · Clear vocals**. |
 
-For more control, tap the gear at the top right and open **Advanced playback**. The [playback guide](docs/GUIDE.md#choosing-playback-settings) explains how the presets choose a connection, audio format and buffer.
+Tap the gear at the top right to turn on **Show playback stats** or open **Advanced playback**. The [playback guide](docs/GUIDE.md#choosing-playback-settings) explains how the presets choose a connection, audio format and buffer.
 
 ## Need a hand?
 
@@ -103,7 +111,7 @@ If you used the Linux archive installer, run `~/.local/bin/anyspeaker-firewall 1
 
 Tap **Test speaker**. If you can’t hear the tone, check your phone’s volume and audio output. If you can, check that something’s playing on your computer. On Linux, look for **AnySpeaker** in the sound mixer and check that your app is playing through it.
 
-If there’s still no sound, tap **Stop**, choose **Adaptive** and tap **Play**.
+If there’s still no sound, choose **Adaptive** under **Settings → Advanced playback → Connection**. If playback has stopped, tap **Play**.
 
 </details>
 
@@ -136,7 +144,13 @@ The [contributing guide](docs/CONTRIBUTING.md) covers the code and tests. The [p
 
 ## Support AnySpeaker
 
-If I’ve saved you buying a set of speakers as well, you can shout me a coffee on [Ko-fi](https://ko-fi.com/hendo13) or [Buy Me a Coffee](https://buymeacoffee.com/hendo13).
+If I’ve saved you buying a set of speakers, you can shout me a coffee.
+
+<p>
+  <a href="https://ko-fi.com/hendo13"><img src="docs/badges/ko-fi.png" height="30" alt="Support me on Ko-fi"></a>
+  &nbsp;
+  <a href="https://buymeacoffee.com/hendo13"><img src="docs/badges/buy-me-a-coffee.png" height="30" alt="Buy me a coffee"></a>
+</p>
 
 ## License
 

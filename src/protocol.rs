@@ -5,6 +5,7 @@ use crate::Result;
 // same address and port number at playback time only.
 pub const PORT: u16 = 8090;
 pub const TITLE: &str = "AnySpeaker";
+pub const PROJECT: &str = "https://github.com/hend013/AnySpeaker";
 pub const APP_ID: &str = env!("CARGO_PKG_NAME");
 pub const WS_PROTOCOL: &str = "anyspeaker-v3";
 

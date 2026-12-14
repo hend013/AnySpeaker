@@ -64,8 +64,8 @@ function pcm(data) {
     resumeAudio.hidden = ctx.state === 'running';
     const msg = ctx.state !== 'running'  ? 'Audio paused on this device. Select Resume audio.' :
         player.pending                   ? 'Buffering…' :
-        lastSound && t - lastSound < 900 ? 'Receiving PC audio' :
-                                           'Connected · PC is sending silence';
+        lastSound && t - lastSound < 900 ? playingStatus :
+                                           'Connected · ' + computerName + ' is sending silence';
     if (info.textContent !== msg) info.textContent = msg
   }
 }

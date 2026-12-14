@@ -9,6 +9,7 @@ publish = false
 axum = {version = "0.8", default-features = false, features = ["http1", "ws"]}
 eframe = {version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"]}
 flacenc = {version = "0.5.1", default-features = false}
+gethostname = "1"
 if-addrs = "0.15"
 image = {version = "0.25", default-features = false}
 opus-rs = "0.1.42"
