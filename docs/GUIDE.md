@@ -2,7 +2,7 @@
 
 ## Quick start
 
-Run AnySpeaker on **Windows, Mac or Linux**. Listen on a phone, tablet or another device with speakers and a web browser.
+Run AnySpeaker on your **Linux computer**. Listen on a phone, tablet or another device with speakers and a web browser.
 
 1. Connect both devices to the same trusted local network over Wi-Fi or Ethernet. Open AnySpeaker on the computer playing the audio.
 2. On the other device, scan the private QR code, open the link in a web browser and select **Play**. Only one device can listen at a time.
@@ -16,20 +16,34 @@ If pairing fails, see [Connecting a device](FIREWALL.md). For dropouts, start wi
 
 Click the AnySpeaker waveform icon to restore the window and bring it to the front. It stays available while the app is open, even before pairing and after you stop playback. Clicking it leaves the current stream and private link alone.
 
-- **Windows** — Look in the notification area by the clock or open the hidden icons menu.
-- **Mac** — Look in the menu bar.
 - **GNOME** — Run the Linux installer to add the top bar button. Sign out and back in after installing or updating the extension. If the icon is still missing, enable **AnySpeaker** in Extensions.
 - **KDE Plasma** — Open the system tray. If the icon is hidden, expand the tray and set **AnySpeaker** to always show.
 
-## Windows and macOS
+## Desktop controls
 
-On Windows, open AnySpeaker from Start. On Mac, drag AnySpeaker into Applications, open it and allow local network and system audio access. Choose a mono or stereo output. On Mac, use an output-only device such as the built-in speakers. These builds leave the computer speakers playing.
+Open the gear on your computer to check the capture method, get **Connection help**, open saved diagnostics, check for updates or uninstall. Click the version to open the project on GitHub. The QR code and private link are hidden during playback. Select **Stop** to pair again.
 
-Quit AnySpeaker before updating or removing it. On Windows, choose **Settings → Apps → AnySpeaker → Uninstall**. On Mac, move the app to the Trash. Remove any [firewall exceptions](FIREWALL.md) you added before uninstalling.
+**Connection help** shows the listening address and whether this launch has received a request for the private player page. It does not identify the device or test your firewall. If the page loads but audio stalls, try **Video** on the phone to use TCP alone. See [Connecting a device](FIREWALL.md).
+
+**Request Wi-Fi priority** starts on. Stop playback to change it. Capture and priority choices reset when you quit. See [Desktop network readings](#desktop-network-readings).
+
+### Updates and removal
+
+Choose **Settings → Check for updates** to contact GitHub. Checks are manual and include no audio, pairing links or diagnostics. For a private repository, choose **Use GitHub CLI** if offered. This requires a previous `gh auth login` with an account that can access the project. Flatpak uses the browser for private releases.
+
+You can keep listening while the app checks and downloads. In-app downloads are checked against the file size and SHA-256 checksum from GitHub. Choose **Settings → Uninstall AnySpeaker** for removal options. Saved diagnostics and firewall rules stay in place.
+
+| Installation | Finish updating | Uninstall |
+| --- | --- | --- |
+| Linux archive installed with `install.sh` | Choose **Install and restart**. Both installed builds use the same installer. | Confirm **Uninstall** to remove the tracked files for your account. |
+| Portable archive or AppImage | Choose **Save to Downloads and quit**, then replace the extracted copy or AppImage. Make the new AppImage executable. | Open the folder, quit and delete the portable copy. |
+| Flatpak | Download the bundle in the browser, then [reinstall](#flatpak) using your software manager or terminal. | Remove it in the software manager or copy the command from the dialog. |
+
+After updating, scan the new QR code. If the check fails, you can still use the [release page](https://github.com/hend013/AnySpeaker/releases).
 
 ## Linux
 
-Choose one x64 download from the [release assets](https://github.com/hend013/AnySpeaker/releases). AppImage and Flatpak use the portable Rust app. The archive includes the GTK app, GNOME extension and optional firewall helper. Close any other copy before starting.
+Choose one x86-64 download from the [release assets](https://github.com/hend013/AnySpeaker/releases). AppImage and Flatpak use the portable Rust app. The archive includes the GTK app, GNOME extension and optional firewall helper. Close any other copy before starting.
 
 ### AppImage
 
@@ -65,17 +79,9 @@ The installer chooses the integrated GTK app when its dependencies are available
 
 ### Desktop installation and removal
 
-Find **AnySpeaker** in the applications menu. Both Linux builds support the [desktop icon](#bring-the-window-back). The GTK app also includes PipeWire controls and Wi-Fi priority.
+Find **AnySpeaker** in the applications menu. Both installed builds support the [desktop icon](#bring-the-window-back) and [in-app updates and removal](#updates-and-removal).
 
-In the desktop app, open **Settings** and click the version number at the bottom of the menu to open [hend013/AnySpeaker on GitHub](https://github.com/hend013/AnySpeaker).
-
-Choose **Check for updates** to contact GitHub. If the project is private, select **Use GitHub CLI** with an account that has access. This requires `gh` and a prior `gh auth login`. Checks are manual. The app sends no pairing links, audio or diagnostics to GitHub.
-
-If there’s a newer release, select **Download update**. You can keep listening while the app verifies the Linux archive against GitHub’s SHA-256 checksum. Choose **Install and restart** to stop playback, restore PC audio and update your account. Scan the new QR code after restart. You can cancel before installation.
-
-For a manual update, quit AnySpeaker and run the new installer. Use `bash install.sh --no-start` to keep it closed. The installed app lives at `~/.local/bin/anyspeaker`.
-
-To uninstall from the GTK app, select **Settings → Uninstall AnySpeaker** and confirm. For either installed build, you can also quit the app and run `~/.local/bin/anyspeaker-uninstall` or use `bash uninstall.sh` in the extracted folder. For installations older than 1.12, run the new installer once to add the uninstaller. It removes the installed app, launcher, icons and GNOME extension while preserving modified files and saved diagnostics. [Firewall exceptions](FIREWALL.md) remain under your control.
+For either installed build, you can also quit the app and run `~/.local/bin/anyspeaker-uninstall` or use `bash uninstall.sh` in the extracted folder. For installations older than 1.12, run the new installer once to add the uninstaller. It removes the installed app, launcher, icons and GNOME extension while preserving modified files and saved diagnostics. [Firewall exceptions](FIREWALL.md) remain under your control.
 
 When upgrading, the installer replaces recognised older launchers and carries over the GNOME button setting. It leaves customised legacy files in place. If the new diagnostics folder does not exist, the installer moves the previous folder to `$XDG_STATE_HOME/anyspeaker/`. If both folders exist, it keeps them separate.
 
@@ -98,9 +104,11 @@ Choose a preset before you tap **Play** or switch while listening. When you swit
 
 During playback, the player shows the name of the computer sending audio. Turn on **Settings → Show playback stats** to see bitrate, network round trip time and, for Adaptive, queued audio and gaps below the computer name. This setting starts off. The browser remembers your choice for this address when local storage is available. Showing stats does not enable diagnostic sharing.
 
-On Linux, the GTK app starts with PipeWire’s PulseAudio compatibility layer on every launch. To try direct capture, stop playback, open the **Settings** gear at the top right and tick **Direct PipeWire capture** under **Advanced capture**. Untick it to switch back. Changes apply the next time you select **Play**.
+Capture starts with PulseAudio or PipeWire’s PulseAudio compatibility layer. The GTK build uses GStreamer. The portable archive and AppImage use `parec` by default and need `pw-record` for direct capture. Flatpak uses the PulseAudio socket only. Where available, to try direct capture, stop playback, open the **Settings** gear at the top right and tick **Direct PipeWire capture** under **Advanced capture**. Untick it to switch back. Changes apply the next time you select **Play**.
 
-Keep the player page in the foreground while listening. Mobile operating systems can slow down browser timers or suspend audio in the background. During Adaptive playback the player shows a warning if two consecutive 100 ms timer callbacks run at least 200 ms late. The warning clears after five seconds without further sustained delays.
+To listen with the screen locked, tap **Play** and wait for audio to start before locking the phone. Both WebRTC and Adaptive request a media playback session where the browser supports it. If the audio stutters or stops, try keeping the player page visible. Mobile operating systems can slow down browser timers or suspend audio in the background.
+
+During Adaptive playback the player shows a warning if two consecutive 100 ms timer callbacks run at least 200 ms late. The warning clears after five seconds without further sustained delays.
 
 The page and WebSocket use the existing TCP port 8090. WebRTC uses UDP 8090 on the same private IPv4 address. No firewall or router changes are made. Only use this on trusted networks. The page and adaptive stream use unencrypted HTTP and WebSocket. Keep the private link to yourself.
 
@@ -158,9 +166,9 @@ Recovery reconnects the media on the same private socket, skipping old audio. Th
 
 If the browser pauses audio, use the playback control or **Resume audio**. Tap **Auto** to try WebRTC again.
 
-## Linux GTK network readings
+## Desktop network readings
 
-During Adaptive playback the desktop shows **TCP**, **Queue** and **Unsent** every half second. TCP is the smoothed round-trip time to the receiving device in milliseconds. Queue is the number of bytes waiting for transmission or acknowledgement by the receiving TCP stack. Unsent is the portion still waiting to go out. Hover over the readout for outstanding segments, retransmissions and whether the socket has a priority marking. These readings are local and available without sharing. They are hidden for WebRTC because its audio uses a different connection.
+During Adaptive playback, **TCP** shows the estimated round trip to the listener. **Queue** includes unsent bytes and bytes awaiting acknowledgement. **Unsent** shows just the bytes that have yet to leave the computer. Hover over the readings for unacknowledged segments and retransmissions. These readings stay local, work without diagnostic sharing and are hidden when the system cannot supply them or when WebRTC carries the audio.
 
 The PC samples its active audio socket approximately every 50 ms. A brief queue increase can be normal. Compare sustained increases with arrival delays and playback gaps in the browser. A network acknowledgement can arrive before the browser has processed the audio, so this queue and the player’s buffer measure different things.
 
@@ -174,18 +182,16 @@ The player sends a small report about every two seconds during playback over the
 - **WebRTC** reports include received and lost packets, recent loss in parts per million, received audio bitrate, concealed samples and concealment events. Where available, they also include jitter, measured buffer delay, the browser’s target and estimated minimum, the app’s buffer request, discarded packets, silent concealed samples, page visibility, timer delay, media transport (UDP or TCP) and the selected ICE path’s round trip time. The first measurement establishes a baseline. Receivers without statistics may be unable to send these reports.
 - Both include the interval and most recent WebSocket round trip time when available. The PC records the receipt time, elapsed sharing time, app version, codec, speaker EQ setting and capture mode. Missing measurements appear as `null`. Counts are changes over the reporting interval.
 
-During WebRTC sharing, the GTK app adds an `rtp` section. It records whether the PC requested high priority, the number of media reconnects to clear stale audio, the length of the PC measurement interval, the number of packets entering WebRTC and the longest interval between them in microseconds. It also counts intervals below 5 ms and above 15 ms. The expected interval is 10 ms. The first PC interval can be longer than the browser interval while the receiver establishes its baseline. Network and scheduling delays can shift events into adjacent reports. Compare trends across several reports.
+During WebRTC sharing, the desktop app adds an `rtp` section. It records whether the PC requested high priority, the number of media reconnects to clear stale audio, the length of the PC measurement interval, the number of packets entering WebRTC and the longest interval between them in microseconds. It also counts intervals below 5 ms and above 15 ms. The expected interval is 10 ms. The first PC interval can be longer than the browser interval while the receiver establishes its baseline. Network and scheduling delays can shift events into adjacent reports. Compare trends across several reports.
 
-When sharing is enabled, Adaptive reports also include a PC-generated `tcp` section when Linux socket statistics are available. It contains the priority marking, sample count, peak TCP round trip, peak queued and unsent bytes, peak unacknowledged segments, new retransmissions, skipped visualiser updates and immediate receipt requests. Each interval starts fresh. The PC does not record addresses or packet contents. Turning off sharing clears the reporting counters and leaves the local display running.
+When sharing is enabled, Adaptive reports also include a PC-generated `tcp` section when socket statistics are available. It includes priority, sample count, peak round trip, peak queued and unsent bytes, peak unacknowledged segments, retransmissions, skipped visualiser updates and immediate receipt requests. Each interval starts fresh. The PC does not record addresses or packet contents. Turning off sharing clears the reporting counters and leaves the local display running.
 
 After the first report, choose **Settings → Open diagnostics folder** in the desktop window. Each line in `diagnostics.jsonl` is a separate JSON record. At 4 MiB the log rolls over to `diagnostics.previous.jsonl`, replacing the older copy. Switching off leaves previously sent reports on the PC. To clear them, switch off sharing and delete both files from the appropriate folder.
 
-| Computer | Diagnostics folder |
+| Installation | Diagnostics folder |
 | --- | --- |
 | Linux archive and AppImage | `$XDG_STATE_HOME/anyspeaker/`, normally `~/.local/state/anyspeaker/` |
 | Flatpak | `~/.var/app/io.github.hend013.AnySpeaker/.local/state/anyspeaker/` |
-| Windows | `%LOCALAPPDATA%\anyspeaker` |
-| macOS | `~/Library/Application Support/anyspeaker/` |
 
 ## If it stutters
 
@@ -194,12 +200,12 @@ Open **Settings → Playback diagnostics** in the browser. These measurements co
 - **Estimated PC to Web Audio** is shown for Video sync once packet timing and a network round trip are available. It adds the first sample’s age at capture pull, desktop dispatch time, half the latest RTT and the queue ahead of that sample. Network asymmetry, the browser, speaker output and the video player can all affect actual lip sync.
 - **Unacknowledged audio** estimates how much audio the PC has sent without a receipt from the player. It includes the acknowledgement interval and return trip, so it can exceed the network delay. **Skipped by PC** counts audio the desktop chose to skip to catch up.
 
-- **PC capture** measures the longest interval between GStreamer packets pulled by the Rust worker. A long interval here can reflect capture, scheduling or backpressure. To compare capture paths, stop playback and change **Direct PipeWire capture** under **Advanced capture**. Keep the player settings the same for both tests.
+- **PC capture** measures the longest interval between audio packets from the desktop capture worker. A long interval here can reflect capture, scheduling or backpressure. If both capture methods are available, stop playback and change **Direct PipeWire capture** under **Advanced capture**. Keep the player settings the same for both tests.
 - **PC dispatch** measures how long packets waited for the desktop main loop before being passed to the WebSocket.
 - **Browser** measures the longest interval between browser audio message callbacks. Large intervals here with short PC intervals point to network delivery or browser scheduling. Browser timer delays and interruptions give additional context. These are independent maxima and may occur at different times.
 - **Scheduled** shows how much audio the browser had scheduled after the previous packet. The prior queue can be slightly larger because it includes samples waiting for the next output block. **Timer ticks** counts how many callbacks ran between audio packets. A positive count means the page was still running during part of the wait. Zero ticks alone cannot identify the cause. The event also records whether the page was hidden and whether timers were running late when the gap was detected.
 - **Underruns** count times the player exhausted scheduled audio. Empty time estimates the total duration before playback resumed. Stale audio removed counts old content abandoned on interruptions and excessive backlogs. None of these values measures Wi-Fi packet loss. RTT is the round trip time for the control message.
 - **WebRTC diagnostics** show the receiver’s recent loss percentage and buffer delay. Late arrivals can reduce the cumulative lost packet count. The displayed percentage has a floor of zero. Buffer delay and browser target use changes in the [WebRTC delay counters](https://www.w3.org/TR/webrtc-stats/#dom-rtcinboundrtpstreamstats-jitterbufferdelay) divided by the samples emitted during that interval. The [minimum buffer estimate](https://www.w3.org/TR/webrtc-stats/#dom-rtcinboundrtpstreamstats-jitterbufferminimumdelay) reflects how much buffering the browser considers necessary given the network conditions. Compare it with the measured delay and the app’s request. A long PC packet interval points to capture, encoding or scheduling on the desktop. Regular PC intervals alongside discarded packets or concealment in the browser point to delays further along the path. The media path and control socket can have different round trip times. Speaker output adds further delay.
-- A flat spectrum can mean the application is pinned to another output. Choose **AnySpeaker** in the PC audio mixer. The speaker test plays a tone on the receiving device.
+- A flat spectrum can mean the application is pinned to another output. Choose **AnySpeaker** as the app’s output in the PC audio mixer. The speaker test plays a tone on the receiving device.
 
-In the Linux GTK app, **Request Wi-Fi priority** starts on. It requests DSCP CS4 on the private WebSocket and [Expedited Forwarding for WebRTC audio](https://www.rfc-editor.org/rfc/rfc8837.html#section-5) on the negotiated media connection. Untick it while idle to use normal priority. The network decides how to handle these markings. AnySpeaker leaves system Wi-Fi power saving, firewall rules and saved network profiles alone. To compare, stop the browser player, toggle the option and start again with the same buffer and similar network load.
+**Request Wi-Fi priority** asks for DSCP CS4 on the private WebSocket and [Expedited Forwarding for WebRTC audio](https://www.rfc-editor.org/rfc/rfc8837.html#section-5). Playback can continue if a priority request fails. Untick it while idle to use normal priority. The network decides how to handle these markings. AnySpeaker leaves system Wi-Fi power saving, firewall rules and saved network profiles alone. To compare, stop the browser player, toggle the option and start again with the same buffer and similar network load.

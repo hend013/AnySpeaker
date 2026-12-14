@@ -15,7 +15,8 @@ about: Report a reproducible problem with AnySpeaker
 
 **Setup**
 
-- AnySpeaker version and desktop OS
+- AnySpeaker version and package (archive, AppImage or Flatpak)
+- Linux distribution and desktop environment
 - Receiving device model, OS and browser
 - Transport, codec and buffer setting
 - Does the pairing page open?

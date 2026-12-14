@@ -70,6 +70,7 @@ pub(super) struct Session {
     active: Option<Active>,
     quitting: bool,
     pub(super) after_quit: Option<crate::update::Action>,
+    pub(super) page_opened: bool,
     pub(super) stopped_by_pc: bool,
     pub(super) warning: Option<String>,
 }

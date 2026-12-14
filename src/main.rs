@@ -1,14 +1,21 @@
+#[cfg(not(target_os = "linux"))]
+compile_error!("AnySpeaker currently supports Linux only.");
+
 mod brand;
+mod connection;
 mod flow;
 mod indicator;
+mod maintenance;
 mod media;
 mod network;
 mod player;
 mod protocol;
+mod release;
 mod report;
 mod route;
 mod session;
 mod settings;
+mod transport;
 mod ui;
 mod update;
 
@@ -57,7 +64,8 @@ fn serve(
     let root = path.to_string();
     let decoder = format!("{path}opus.wasm");
     let license = format!("{path}opus-LICENSE.txt");
-    let page = player::page(false, &glib::host_name());
+    let page = player::page(&glib::host_name());
+    let visits = state.clone();
     server.add_handler(Some(path), move |_, msg, route, _| {
         if route != root && route != decoder && route != license {
             msg.set_status(404, None);
@@ -73,6 +81,7 @@ fn serve(
         } else if route == license {
             ("text/plain; charset=utf-8", player::OPUS_LICENSE)
         } else {
+            visits.borrow_mut().page_opened = true;
             ("text/html; charset=utf-8", page.as_bytes())
         };
         msg.set_response(Some(mime), soup::MemoryUse::Copy, data)

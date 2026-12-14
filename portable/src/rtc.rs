@@ -1,5 +1,5 @@
 // No STUN/TURN services. Only exchange UDP with the private signaling peer.
-use crate::{audio::Packet, Result};
+use crate::{audio::Packet, network, transport::RtpMonitor, Result};
 use std::{
     net::{IpAddr, SocketAddr},
     time::{Duration, Instant},
@@ -16,6 +16,7 @@ use tokio::net::UdpSocket;
 pub struct Peer {
     rtc: Rtc,
     mid: Mid,
+    priority: bool,
     socket: UdpSocket,
     local: SocketAddr,
     remote: IpAddr,
@@ -24,7 +25,11 @@ pub struct Peer {
 }
 
 impl Peer {
-    pub async fn new(address: SocketAddr, remote: IpAddr) -> Result<(Self, String)> {
+    pub async fn new(
+        address: SocketAddr,
+        remote: IpAddr,
+        request_priority: bool,
+    ) -> Result<(Self, String)> {
         let socket = UdpSocket::bind(address).await.map_err(|e| e.to_string())?;
         let local = socket.local_addr().map_err(|e| e.to_string())?;
         let mut rtc = Rtc::builder()
@@ -40,6 +45,8 @@ impl Peer {
             Self {
                 rtc,
                 mid,
+                priority: request_priority
+                    && network::request_priority((&socket).into(), network::EF),
                 socket,
                 local,
                 remote,
@@ -61,7 +68,11 @@ impl Peer {
         Ok(())
     }
 
-    pub fn write(&mut self, packet: Packet) -> Result<()> {
+    pub fn prioritised(&self) -> bool {
+        self.priority
+    }
+
+    pub fn write(&mut self, packet: Packet, monitor: &RtpMonitor) -> Result<()> {
         if !self.rtc.is_connected() || packet.captured.elapsed() > Duration::from_millis(100) {
             return Ok(());
         }
@@ -77,6 +88,7 @@ impl Peer {
         writer
             .write(pt, Instant::now(), self.elapsed.into(), packet.data)
             .map_err(|e| e.to_string())?;
+        monitor.packet();
         self.elapsed += Duration::from_millis(10);
         Ok(())
     }

@@ -13,7 +13,7 @@ use tokio_tungstenite::{
 
 type Client = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
-fn tones(mut pipeline: Pipeline, stop: &AtomicBool) -> Result<()> {
+fn tones(mut pipeline: Pipeline, stop: &AtomicBool, _: capture::Options) -> Result<()> {
     let mut i = 0;
     while !stop.load(Ordering::Acquire) {
         let chunk: Vec<f32> = (i..i + 480)
@@ -80,7 +80,9 @@ async fn idle(control: &Control) {
     panic!("Audio capture did not stop");
 }
 
-async fn create(capture: fn(Pipeline, &AtomicBool) -> Result<()>) -> (Control, String) {
+async fn create(
+    capture: fn(Pipeline, &AtomicBool, capture::Options) -> Result<()>,
+) -> (Control, String) {
     let control = Control::new();
     let socket = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let link = launch(socket, control.clone(), capture, player_page()).unwrap();
@@ -105,11 +107,24 @@ async fn private_session_and_desktop_stop() {
         .await
         .is_err());
     assert!(start(Ipv4Addr::UNSPECIFIED, control.clone()).await.is_err());
+    let mut settings = control.snapshot().preferences;
+    assert!(settings.priority);
+    settings.priority = false;
+    assert!(control.configure(settings));
     let mut first = listener(&link, "eq:video:music").await;
     let Msg::Binary(data) = next(&mut first).await else {
         panic!("Expected Opus")
     };
     assert_eq!(data.len(), 24 + 240);
+    assert!(!control.configure(Preferences::default()));
+    assert!(!control.snapshot().priority_active);
+    timeout(Duration::from_secs(1), async {
+        while control.snapshot().tcp.is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("Missing live TCP measurements");
     first.send(Msg::Text("ping:123".into())).await.unwrap();
     expect(&mut first, "pong:123").await;
     let mut second = listener(&link, "pcm").await;
@@ -120,6 +135,8 @@ async fn private_session_and_desktop_stop() {
         matches!(next(&mut first).await,Msg::Close(Some(frame)) if u16::from(frame.code)==4001)
     );
     idle(&control).await;
+    assert!(control.snapshot().tcp.is_none());
+    assert!(control.configure(Preferences::default()));
     let mut retry = listener(&link, "resume:music").await;
     expect(&mut retry, "stopped").await;
     let mut fresh = listener(&link, "pcm24").await;
@@ -175,7 +192,6 @@ async fn rtc_offers_are_private_and_send_only() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "Only inside tests/desktop.sh with isolated PipeWire"]
 async fn portable_pipewire() {
@@ -211,7 +227,14 @@ async fn portable_pipewire() {
     check_output("isolated_test_output");
     assert!(player_page().contains("PC audio will switch to this device."));
     let (control, link) = create(capture::run).await;
-    for desktop_stop in [true, false] {
+    let mut cases = vec![(true, false), (false, false)];
+    if !crate::is_flatpak() {
+        cases.extend([(true, true), (false, true)]);
+    }
+    for (desktop_stop, direct) in cases {
+        let mut prefs = Preferences::default();
+        prefs.capture.direct = direct;
+        assert!(control.configure(prefs));
         let mut ws = listener(&link, "pcm").await;
         // Allow for startup silence, then check the PCM after the 20-byte header.
         let mut heard_tone = false;
@@ -229,6 +252,27 @@ async fn portable_pipewire() {
         }
         assert!(heard_tone, "The listener received no audio");
         check_output(&format!("anyspeaker_{}", std::process::id()));
+        if desktop_stop && !direct {
+            let fixture = std::fs::read_to_string(format!("{tmp}/phone.json")).unwrap();
+            let log = crate::directory().unwrap().join(crate::report::FILE);
+            let len = || std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+            let before = len();
+            let diag = Msg::Text(format!("diag:{fixture}").into());
+            ws.send(diag.clone()).await.unwrap();
+            ws.send(Msg::Text("ping:3".into())).await.unwrap();
+            expect(&mut ws, "pong:3").await;
+            assert_eq!(before, len());
+            ws.send(Msg::Text("diag:on".into())).await.unwrap();
+            ws.send(diag).await.unwrap();
+            expect(&mut ws, "diag:saved").await;
+            let lines = std::fs::read_to_string(&log).unwrap();
+            let record: serde_json::Value =
+                serde_json::from_str(lines.lines().last().unwrap()).unwrap();
+            assert!(record["tcp"]["samples"].as_u64().unwrap() > 0);
+            assert_eq!(record["capture"], "PulseAudio");
+            assert!(record.get("rtp").is_none());
+            assert!(!lines.contains(&link));
+        }
         if desktop_stop {
             control.stop(false);
             expect(&mut ws, "stopped").await;
@@ -328,4 +372,27 @@ const rtcProbe=setInterval(async()=>{
         state.playing,
         state.error
     );
+}
+
+#[tokio::test]
+async fn connection_help_only_counts_the_private_page() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (control, link) = create(tones).await;
+    let address = crate::connection::address(&link).unwrap();
+    for (path, visited) in [
+        ("/wrong", false),
+        (player::ICON_PATH, false),
+        (&link[format!("http://{address}").len()..], true),
+    ] {
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        let request =
+            format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
+        client.write_all(request.as_bytes()).await.unwrap();
+        let mut bytes = vec![];
+        client.read_to_end(&mut bytes).await.unwrap();
+        assert_eq!(control.snapshot().page_opened, visited);
+        if visited {
+            assert!(bytes.starts_with(b"HTTP/1.1 200"));
+        }
+    }
 }

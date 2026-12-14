@@ -3,8 +3,10 @@ use super::Server;
 use crate::{
     audio::{Packet, Pipeline},
     flow::Flow,
+    network::{self, Connection},
     protocol, report,
     rtc::Peer,
+    transport::{Monitor, RtpMonitor},
     Result,
 };
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
@@ -51,7 +53,7 @@ impl Drop for Cancel {
     }
 }
 
-pub(super) async fn run(server: Server, mut ws: WebSocket, remote: IpAddr) {
+pub(super) async fn run(server: Server, mut ws: WebSocket, connection: Connection) {
     let Ok(Some(Ok(Message::Text(first)))) = timeout(Duration::from_secs(30), ws.recv()).await
     else {
         return;
@@ -85,16 +87,28 @@ pub(super) async fn run(server: Server, mut ws: WebSocket, remote: IpAddr) {
         }
         return;
     }
+    // Settings cannot change while this listener owns the session.
+    let prefs = control.snapshot().preferences;
+    let priority = prefs.priority
+        && connection
+            .tcp
+            .as_deref()
+            .is_some_and(|s| network::request_priority(s.into(), network::CS4));
+    let network = Monitor::from_socket(connection.tcp, priority);
     let (tx, rx) = mpsc::channel(if video { 8 } else { 40 });
     let cancel = Cancel(Arc::new(AtomicBool::new(false)));
     let flag = cancel.0.clone();
     let owned = mode.to_owned();
     let capture = server.capture;
-    let worker =
-        tokio::task::spawn_blocking(move || capture(Pipeline::new(&owned, video, eq, tx)?, &flag));
+    let worker = tokio::task::spawn_blocking(move || {
+        capture(Pipeline::new(&owned, video, eq, tx)?, &flag, prefs.capture)
+    });
     let mut stream = Stream {
         server: &server,
-        remote,
+        remote: connection.remote.ip(),
+        network,
+        rtp: RtpMonitor::default(),
+        priority: prefs.priority,
         stop,
         mode,
         eq,
@@ -119,6 +133,8 @@ pub(super) async fn run(server: Server, mut ws: WebSocket, remote: IpAddr) {
         state.playing = None;
         state.restoring = false;
         state.levels = [0; 40];
+        state.tcp = None;
+        state.priority_active = false;
         state.error = error.clone();
     }
     if let Some(error) = error {
@@ -134,6 +150,9 @@ pub(super) async fn run(server: Server, mut ws: WebSocket, remote: IpAddr) {
 struct Stream<'a> {
     server: &'a Server,
     remote: IpAddr,
+    network: Monitor,
+    rtp: RtpMonitor,
+    priority: bool,
     stop: watch::Receiver<u64>,
     mode: &'a str,
     eq: bool,
@@ -147,14 +166,18 @@ struct Stream<'a> {
 impl Stream<'_> {
     async fn offer(&mut self, ws: &mut WebSocket) -> Result<()> {
         // Release the previous UDP socket before reusing the same port on resync.
-        self.rtc.take();
-        let (rtc, offer) = Peer::new(self.server.local, self.remote).await?;
+        if self.rtc.take().is_some() {
+            self.rtp.resync();
+        }
+        let (rtc, offer) = Peer::new(self.server.local, self.remote, self.priority).await?;
         self.rtc = Some(rtc);
         text(ws, offer).await
     }
 
     async fn run(&mut self, ws: &mut WebSocket, mut rx: mpsc::Receiver<Packet>) -> Result<()> {
         let mut last_ping = Instant::now();
+        let mut tick = tokio::time::interval(Duration::from_millis(50));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut resynced: Option<Instant> = None;
         if protocol::opus_bitrate(self.mode).is_some() {
             self.offer(ws).await?;
@@ -162,6 +185,18 @@ impl Stream<'_> {
         loop {
             let deadline = last_ping + Duration::from_secs(9);
             tokio::select! {
+                _ = tick.tick() => {
+                    let active = if let Some(peer) = &self.rtc {
+                        self.rtp.high_priority.store(peer.prioritised(), Ordering::Relaxed);
+                        peer.prioritised()
+                    } else {
+                        self.network.tick();
+                        self.network.priority
+                    };
+                    let mut state = self.server.control.status.lock().unwrap();
+                    state.tcp = self.network.latest;
+                    state.priority_active = active;
+                }
                 _ = self.stop.changed() => {
                     stopped(ws).await;
                     return Ok(());
@@ -208,13 +243,15 @@ impl Stream<'_> {
     async fn packet(&mut self, ws: &mut WebSocket, packet: Packet) -> Result<()> {
         if let Some(levels) = packet.spectrum {
             self.server.control.status.lock().unwrap().levels = levels;
-            if !self.flow.under_pressure() {
+            if !self.flow.under_pressure() && !self.network.busy() {
                 let bars: String = levels.iter().map(|v| char::from(33 + *v)).collect();
                 text(ws, format!("viz:{bars}")).await?;
+            } else {
+                self.network.skip_visualiser();
             }
         }
         if let Some(peer) = self.rtc.as_mut() {
-            return peer.write(packet);
+            return peer.write(packet, &self.rtp);
         }
         let mut data = Vec::new();
         if self.flow.write_packet(
@@ -227,6 +264,7 @@ impl Stream<'_> {
         ) {
             send(ws, Message::Binary(data.into())).await?;
         } else if self.flow.take_ack_request() {
+            self.network.request_ack();
             text(ws, "ack?").await?;
         }
         Ok(())
@@ -235,11 +273,17 @@ impl Stream<'_> {
     async fn diagnostics(&mut self, ws: &mut WebSocket, body: &str) -> Result<()> {
         match body {
             "on" => {
-                self.sharing.get_or_insert_with(Instant::now);
+                if self.sharing.is_none() {
+                    self.sharing = Some(Instant::now());
+                    self.network.sharing(self.rtc.is_none());
+                    self.rtp.sharing(self.rtc.is_some());
+                }
                 return Ok(());
             }
             "off" => {
                 self.sharing = None;
+                self.network.sharing(false);
+                self.rtp.sharing(false);
                 return Ok(());
             }
             _ => {}
@@ -257,12 +301,19 @@ impl Stream<'_> {
             return Ok(());
         };
         self.last_save = Some(Instant::now());
-        let line = serde_json::json!({
+        let mut line = serde_json::json!({
+            "capture":self.server.control.snapshot().preferences.capture.name(),
             "version":env!("CARGO_PKG_VERSION"),"codec":self.mode,"speaker_eq":self.eq,
             "sharing_ms":start.elapsed().as_millis(),
             "timestamp_ms":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),
             "report":report,
         });
+        if let Some(tcp) = self.network.take_report() {
+            line["tcp"] = serde_json::json!(tcp);
+        }
+        if let Some(rtp) = self.rtp.take_report() {
+            line["rtp"] = serde_json::json!(rtp);
+        }
         let ok = tokio::task::spawn_blocking(move || {
             crate::directory()
                 .is_some_and(|dir| report::append(&dir, format!("{line}\n").as_bytes()).is_ok())

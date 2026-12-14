@@ -3,10 +3,8 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import platform
-import plistlib
 import shutil
 import subprocess
 import sys
@@ -15,19 +13,16 @@ import tempfile
 import zipfile
 
 from linux import formats
-from macos.dmg import create_dmg
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 GTK = ROOT / "Cargo.toml"
 PORTABLE = ROOT / "portable/Cargo.toml"
-MAC_TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
-MAC_MIN = "14.6"
-GNU = "x86_64-pc-windows-gnu"
-MSVC = "x86_64-pc-windows-msvc"
 LINUX = "x86_64-unknown-linux-gnu"
 
-# User-facing files keep the same relative links on every platform.
+DOWNLOADS = ("linux-x64.tar.gz", "linux-x64.flatpak", "linux-x64.AppImage")
+
+# User-facing files keep the same relative links in every package.
 HELP_FILES = ("LICENSE", "docs/GUIDE.md", "docs/FIREWALL.md", "docs/sync.html")
 NOTICES = ("Third-party notices.txt", "opus-LICENSE.txt")
 GNOME_FILES = ("gnome/extension.js", "gnome/metadata.json")
@@ -41,22 +36,20 @@ def source_files():
         "docs/screenshots/linux.png", "docs/screenshots/player.png",
         "docs/badges/ko-fi.png", "docs/badges/buy-me-a-coffee.png",
         "Cargo.toml", "Cargo.lock", "portable/Cargo.toml", "portable/Cargo.lock",
-        "portable/build.rs", "install.sh", "uninstall.sh",
+        "install.sh", "uninstall.sh",
         "assets/anyspeaker.png", "assets/anyspeaker.svg", "assets/anyspeaker-wordmark.svg",
-        "assets/anyspeaker.icns", "assets/anyspeaker.ico", "assets/opus.wasm", "assets/opus-LICENSE.txt",
+        "assets/opus.wasm", "assets/opus-LICENSE.txt",
         "src/style.css", "src/maintenance.sh", "src/media/music.gst", "src/player/index.html", "src/player/style.css",
         "packaging/build.py", "packaging/verify.py", "packaging/release.py",
         "packaging/linux/formats.py", f"packaging/linux/{formats.DESKTOP}", f"packaging/linux/{formats.METAINFO}",
         "packaging/linux/firewall-linux.sh", *("packaging/linux/" + name for name in GNOME_FILES),
-        "packaging/macos/build.command", "packaging/macos/dmg.py",
-        "packaging/windows/Firewall.ps1", "packaging/windows/setup.iss",
         "tools/build-opus.sh", "tools/opus-decoder.c", "tools/icons.py", "tests/webaudio.html",
         ".gitignore", ".gitattributes", ".github/FUNDING.yml", ".github/pull_request_template.md",
     }
     for pattern in (
         "src/*.rs", "src/media/*.rs", "src/session/*.rs", "src/player/*.rs", "src/player/*.js",
         "portable/src/*.rs", "portable/src/server/*.rs",
-        "tests/*.sh", "tests/*.ps1", "tests/*.cjs",
+        "tests/*.sh", "tests/*.cjs",
         ".github/ISSUE_TEMPLATE/*.md", ".github/workflows/*.yml",
     ):
         files.update(path.relative_to(ROOT).as_posix() for path in ROOT.glob(pattern))
@@ -82,28 +75,19 @@ def version():
     return versions.pop()
 
 
-def compile_app(manifest, triple):
-    # Reuse each crate's normal Cargo cache. Both executables are named anyspeaker.
+def compile_app(manifest):
+    # Each crate has its own Cargo cache. Both executables are named anyspeaker.
     folder = manifest.parent / "target"
-    cmd = ["cargo", "build", "--manifest-path", manifest, "--release", "--locked",
-           "--target-dir", folder]
-    if triple != LINUX:
-        cmd += ["--target", triple]
-        folder /= triple
-    if triple == GNU:
-        # Use LLD for Windows import libraries, including winit's early imports.
-        cmd[1] = "rustc"
-        cmd += ["--", "-C", "link-arg=-fuse-ld=lld"]
-    run(*cmd)
-    name = "anyspeaker.exe" if "windows" in triple else "anyspeaker"
-    binary = folder / "release" / name
+    run("cargo", "build", "--manifest-path", manifest, "--release", "--locked",
+        "--target-dir", folder)
+    binary = folder / "release/anyspeaker"
     if not binary.is_file():
         raise SystemExit(f"Cargo did not produce {binary}")
     return binary
 
 
-def dependencies(manifest, triple):
-    data = metadata(manifest, "--filter-platform", triple)
+def dependencies(manifest):
+    data = metadata(manifest, "--filter-platform", LINUX)
     items = {p["id"]: p for p in data["packages"]}
     graph = {n["id"]: n["deps"] for n in data["resolve"]["nodes"]}
     todo = [data["resolve"]["root"]]
@@ -119,12 +103,10 @@ def dependencies(manifest, triple):
     return {key: items[key] for key in seen if items[key]["source"]}
 
 
-def notices(dest, targets, *manifests):
-    # A universal Mac app can have different dependencies in each slice.
+def notices(dest, *manifests):
     packages = {}
-    for triple in targets:
-        for manifest in manifests:
-            packages.update(dependencies(manifest, triple))
+    for manifest in manifests:
+        packages.update(dependencies(manifest))
 
     # A crate can have several notices. Share only byte-identical texts and
     # retain the filename and attribution for every crate and version.
@@ -148,42 +130,6 @@ def notices(dest, targets, *manifests):
     shutil.copy2(ROOT / "assets/opus-LICENSE.txt", dest)
 
 
-def mac_info(ver):
-    return {
-        "CFBundleName": "AnySpeaker", "CFBundleDisplayName": "AnySpeaker",
-        "CFBundleIdentifier": "app.anyspeaker.desktop", "CFBundlePackageType": "APPL",
-        "CFBundleExecutable": "AnySpeaker", "CFBundleIconFile": "AnySpeaker.icns",
-        "CFBundleVersion": ver, "CFBundleShortVersionString": ver,
-        "CFBundleInfoDictionaryVersion": "6.0", "LSMinimumSystemVersion": MAC_MIN,
-        "NSHighResolutionCapable": True,
-        "NSAudioCaptureUsageDescription": "AnySpeaker sends your Mac’s audio to the device you pair.",
-        "NSLocalNetworkUsageDescription": "AnySpeaker connects to your paired device on your local network.",
-    }
-
-
-def mac_app(dest, ver):
-    if sys.platform != "darwin":
-        raise SystemExit("Run the macOS build on a Mac with the Xcode command line tools.")
-    os.environ["MACOSX_DEPLOYMENT_TARGET"] = MAC_MIN
-    slices = [compile_app(PORTABLE, triple) for triple in MAC_TARGETS]
-    app = dest / "AnySpeaker.app"
-    contents = app / "Contents"
-    (contents / "MacOS").mkdir(parents=True)
-    (contents / "Resources").mkdir()
-    binary = contents / "MacOS/AnySpeaker"
-    run("lipo", "-create", *slices, "-output", binary)
-    run("lipo", binary, "-verify_arch", "arm64", "x86_64")
-    binary.chmod(0o755)
-    (contents / "Info.plist").write_bytes(plistlib.dumps(mac_info(ver)))
-    run("plutil", "-lint", contents / "Info.plist")
-    shutil.copy2(ROOT / "assets/anyspeaker.icns", contents / "Resources/AnySpeaker.icns")
-    notices(dest, MAC_TARGETS, PORTABLE)
-    identity = os.getenv("ANYSPEAKER_SIGN_IDENTITY") or "-"
-    args = ["--options", "runtime", "--timestamp"] if identity != "-" else []
-    run("codesign", "--force", "--sign", identity, *args, app)
-    run("codesign", "--verify", "--strict", "--verbose=2", app)
-
-
 def copy_files(dest, files, base=ROOT):
     for name in files:
         source = base / name
@@ -193,17 +139,19 @@ def copy_files(dest, files, base=ROOT):
         shutil.copy2(source, dest / name)
 
 
-def archive(folder, linux):
-    filename = folder.name + (".tar.gz" if linux else ".zip")
-    path = folder.parent / filename
-    if linux:
-        with tarfile.open(path, "w:gz") as out:
-            out.add(folder, arcname=folder.name)
-    else:
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as out:
-            for file in sorted(folder.rglob("*")):
-                if file.is_file():
-                    out.write(file, file.relative_to(folder.parent))
+def source_zip(folder):
+    copy_files(folder, sorted(source_files()))
+    # The recording is repository-only. Keep the offline instructions and screenshots.
+    readme = folder / "README.md"
+    before, demo, rest = readme.read_text(encoding="utf-8").partition("<!-- demo:start -->")
+    if demo:
+        _, after = rest.split("<!-- demo:end -->", 1)
+        readme.write_text(before + after.lstrip("\n"), encoding="utf-8")
+    path = folder.parent / (folder.name + ".zip")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as out:
+        for file in sorted(folder.rglob("*")):
+            if file.is_file():
+                out.write(file, file.relative_to(folder.parent))
     return path
 
 
@@ -216,75 +164,44 @@ def save_download(path):
 
 
 def linux_bundle(dest):
-    shutil.copy2(compile_app(PORTABLE, LINUX), dest / "anyspeaker")
+    copy_files(dest / "support", HELP_FILES)
+    shutil.copy2(compile_app(PORTABLE), dest / "anyspeaker")
     copy_files(dest, ("install.sh", "uninstall.sh"))
     support = dest / "support"
-    shutil.copy2(compile_app(GTK, LINUX), support / "anyspeaker-gtk")
+    shutil.copy2(compile_app(GTK), support / "anyspeaker-gtk")
     copy_files(support, ("assets/anyspeaker.png",))
     copy_files(support, (*GNOME_FILES, "firewall-linux.sh"), ROOT / "packaging/linux")
-    notices(support, (LINUX,), PORTABLE, GTK)
+    notices(support, PORTABLE, GTK)
+    path = dest.parent / (dest.name + ".tar.gz")
+    with tarfile.open(path, "w:gz") as out:
+        out.add(dest, arcname=dest.name)
+    return path
 
 
-def windows_setup(dest, ver):
-    iscc = shutil.which("ISCC.exe")
-    if not iscc:
-        iscc = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
-        if not iscc.is_file():
-            raise SystemExit("Install Inno Setup 6.3 or newer to build the Windows installer.")
-    installer = dest.parent / (dest.name + "-setup.exe")
-    run(iscc, "/Qp", f"/DAppVersion={ver}", f"/DPayload={dest}",
-        f"/O{dest.parent}", f"/F{installer.stem}", ROOT / "packaging/windows/setup.iss")
-    return installer
+PORTABLE_FORMATS = {"flatpak": formats.flatpak, "appimage": formats.appimage}
 
 
 def build(target):
     ver = version()
-    names = {"windows": "windows-x64", "windows-gnu": "windows-x64",
-             "macos": "macos-universal", "linux": "linux-x64", "source": "source"}
-    portable_formats = {"flatpak": formats.flatpak, "appimage": formats.appimage}
-    if (target == "linux" or target in portable_formats) and (sys.platform != "linux" or platform.machine() != "x86_64"):
+    if target != "source" and (sys.platform != "linux" or platform.machine() != "x86_64"):
         raise SystemExit("Use an x86-64 Linux host for the Linux packages.")
-    if target == "windows" and sys.platform != "win32":
-        raise SystemExit("Build the installer on Windows. Use windows-gnu for a portable ZIP.")
     DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DIST) as temp:
-        if target in portable_formats:
-            stage = Path(temp)
-            binary = compile_app(PORTABLE, LINUX)
-            copy_files(stage / "docs", HELP_FILES)
-            notices(stage / "docs", (LINUX,), PORTABLE)
-            save_download(portable_formats[target](stage, binary, f"AnySpeaker-{ver}-linux-x64"))
-            return
-        dest = Path(temp) / f"AnySpeaker-{ver}-{names[target]}"
-        dest.mkdir()
+        stage = Path(temp)
+        name = f"AnySpeaker-{ver}-linux-x64"
         if target == "source":
-            copy_files(dest, sorted(source_files()))
-            # The recording is repository-only. Keep the offline instructions and screenshots.
-            readme = dest / "README.md"
-            before, demo, rest = readme.read_text(encoding="utf-8").partition("<!-- demo:start -->")
-            if demo:
-                _, after = rest.split("<!-- demo:end -->", 1)
-                readme.write_text(before + after.lstrip("\n"), encoding="utf-8")
+            save_download(source_zip(stage / f"AnySpeaker-{ver}-source"))
+        elif target == "linux":
+            save_download(linux_bundle(stage / name))
         else:
-            copy_files(dest / "support" if target == "linux" else dest, HELP_FILES)
-            if target == "macos":
-                mac_app(dest, ver)
-                save_download(create_dmg(dest))
-                return
-            elif target == "linux":
-                linux_bundle(dest)
-            else:
-                triple = {"windows": MSVC, "windows-gnu": GNU}[target]
-                shutil.copy2(compile_app(PORTABLE, triple), dest / "AnySpeaker.exe")
-                shutil.copy2(ROOT / "packaging/windows/Firewall.ps1", dest)
-                notices(dest, (triple,), PORTABLE)
-                if target == "windows":
-                    save_download(windows_setup(dest, ver))
-                    return
-        save_download(archive(dest, target == "linux"))
+            package = PORTABLE_FORMATS[target]
+            binary = compile_app(PORTABLE)
+            copy_files(stage / "docs", HELP_FILES)
+            notices(stage / "docs", PORTABLE)
+            save_download(package(stage, binary, name))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", choices=["macos", "windows", "windows-gnu", "linux", "appimage", "flatpak", "source"])
+    parser.add_argument("target", choices=["linux", *PORTABLE_FORMATS, "source"])
     build(parser.parse_args().target)

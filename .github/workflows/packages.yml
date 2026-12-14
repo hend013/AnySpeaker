@@ -2,13 +2,8 @@ name: Build AnySpeaker downloads
 on:
   workflow_dispatch:
     inputs:
-      platform:
-        description: Test build platform (publishing always builds all three)
-        type: choice
-        default: all
-        options: [all, linux, windows, macos]
       publish:
-        description: Publish all five verified downloads as a new GitHub Release from main
+        description: Publish the three verified Linux packages as a new GitHub Release from main
         type: boolean
         default: false
 
@@ -17,17 +12,9 @@ permissions:
 
 jobs:
   package:
-    name: ${{ matrix.target }}
-    runs-on: ${{ fromJSON('{"linux":"ubuntu-24.04","windows":"windows-2025","macos":"macos-15"}')[matrix.target] }}
+    name: Build Linux x64 packages
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        target: >-
-          ${{ fromJSON((inputs.publish || inputs.platform == 'all') &&
-              '["linux","windows","macos"]' || format('["{0}"]', inputs.platform)) }}
-    env:
-      MACOSX_DEPLOYMENT_TARGET: '14.6'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -43,15 +30,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup default stable
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            rustup target add x86_64-apple-darwin aarch64-apple-darwin
-          fi
-          # Match the explicit target used by the native installer builds.
-          if [[ "$RUNNER_OS" != Linux ]]; then
-            echo "CARGO_BUILD_TARGET=$(rustc -vV | sed -n 's/^host: //p')" >> "$GITHUB_ENV"
-          fi
-      - name: Check shared formatting and phone scripts once
-        if: runner.os == 'Linux' || (!inputs.publish && inputs.platform == matrix.target)
+      - name: Check formatting and phone scripts
         run: |
           cargo fmt --check
           cargo fmt --manifest-path portable/Cargo.toml --check
@@ -63,11 +42,10 @@ jobs:
           workspaces: |
             .
             portable
-          key: ${{ matrix.target }}-release
+          key: linux-release
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Linux desktop build dependencies
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libgtk-3-dev libsoup-3.0-dev \
@@ -75,45 +53,30 @@ jobs:
             flatpak ostree librsvg2-bin desktop-file-utils appstream
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive --no-related flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
-      # The codec interoperability test invokes Node on each native platform.
       - name: Test desktop and audio codecs
         run: |
           cargo clippy --manifest-path portable/Cargo.toml --release --locked --all-targets -- -D warnings
           cargo test --manifest-path portable/Cargo.toml --release --locked
       - name: Test Linux installer and firewall helper
-        if: runner.os == 'Linux'
         run: |
           bash tests/install-linux.sh
           bash tests/firewall.sh
-      - name: Test Windows firewall helper with isolated rule mocks
-        if: runner.os == 'Windows'
-        run: ./tests/firewall.ps1
-      - name: Build the native download
-        env:
-          PLATFORM: ${{ matrix.target }}
-        shell: bash
-        run: python packaging/build.py "$PLATFORM"
-      - name: Build Flatpak and AppImage
-        if: runner.os == 'Linux'
+      - name: Build the Linux archive, Flatpak and AppImage
         run: |
+          python3 packaging/build.py linux
           desktop-file-validate packaging/linux/*.desktop
           appstreamcli validate --no-net packaging/linux/*.metainfo.xml
           python3 packaging/build.py flatpak
           python3 packaging/build.py appimage
       - name: Check package contents and hashes
-        run: python packaging/verify.py
-      - name: Test Windows installation, upgrade and uninstall
-        if: runner.os == 'Windows'
-        run: ./tests/windows-install.ps1
+        run: python3 packaging/verify.py
       - uses: actions/upload-artifact@v7
         with:
-          name: AnySpeaker-${{ matrix.target }}
+          name: AnySpeaker-linux
           path: |
             dist/AnySpeaker-*-linux-x64.tar.gz*
             dist/AnySpeaker-*-linux-x64.flatpak*
             dist/AnySpeaker-*-linux-x64.AppImage*
-            dist/AnySpeaker-*-macos-universal.dmg*
-            dist/AnySpeaker-*-windows-x64-setup.exe*
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
@@ -132,10 +95,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          pattern: AnySpeaker-*
+          name: AnySpeaker-linux
           path: dist
-          merge-multiple: true
-      - name: Verify all five downloads and publish this commit
+      - name: Verify all three Linux downloads and publish this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -35,7 +35,7 @@ const context={
    state='running';get currentTime(){return clock} resume(){} close(){}
    createBuffer(c,n,hz){return {getChannelData:()=>new Float32Array(n),duration:n/hz}}
    createBufferSource(){return {connect(){},stop(){},start(t,offset,duration){startTimes.push(t);playedFrames+=Math.round(48000*(duration??this.buffer.duration))}}}
- }},navigator:{},performance:{now:()=>clock*1000+2000},
+ }},navigator:{audioSession:{type:'auto'}},performance:{now:()=>clock*1000+2000},
  WebSocket:class {
    constructor(url,protocol){assert.equal(url,'ws://localhost:8090/mock-stream');assert.equal(protocol,'anyspeaker-v3');socket=this}
    messages=[];readyState=1;send(m){this.message=m;this.messages.push(m)} close(){this.readyState=3}
@@ -121,7 +121,11 @@ async function test(){
  assert.equal(hints.receiver.jitterBufferTarget,40);
  for(let i=0;i<6;i++)context.tuneBuffer(hints,{received:200,jitter_ms:2});
  assert.equal(hints.requested,10);
- get('#toggle').click();await socket.onopen();
+ const session=context.navigator.audioSession;
+ assert.equal(session.type,'auto');
+ get('#toggle').click();
+ assert.equal(session.type,'playback'); // Requested during the tap, before signalling.
+ await socket.onopen();
  assert.equal(socket.message,'rtc256');
  peer.change('connected');
  assert.equal(get('#status').textContent,'Playing from Studio-PC');
@@ -141,13 +145,17 @@ async function test(){
  await socket.onmessage({data:'v=0\r\n'});
  assert.equal(socket.message,'v=0\r\na=rtpmap:96 opus/48000/2\r\na=fmtp:96 minptime=10;useinbandfec=1;stereo=1\r\n');
  assert.equal(context.stereoAnswer('v=0\r\na=rtpmap:111 OPUS/48000/2\r\n'),'v=0\r\na=rtpmap:111 OPUS/48000/2\r\na=fmtp:111 stereo=1\r\n');
+ session.type='auto';
  get('#toggle').click();
+ assert.equal(session.type,'auto');
  assert.equal(get('#status').textContent,'Stopped');
  assert(!get('#presetHint').hidden && !stats.textContent);
  get('#transport').value='adaptive';get('#transport').onchange();
  const guidance=get('#guidance');
  assert.match(guidance.textContent,/foreground/);
  get('#toggle').click();await socket.onopen();
+ assert.equal(session.type,'playback');
+ delete context.navigator.audioSession;
  assert.equal(socket.message,'video:ima');
  assert.equal(get('#musicNote').hidden,false);
  const block=new ArrayBuffer(24+512),header=new DataView(block);
@@ -203,7 +211,11 @@ async function test(){
  runTimer(400);await socket.onopen();
  assert.equal(socket.message,'resume:video:music');
  consent(true);
- choose('music');choose('smooth');choose('auto');
+ choose('music');choose('smooth');
+ context.navigator.audioSession={type:'auto'};
+ choose('auto');
+ assert.equal(context.navigator.audioSession.type,'playback');
+ delete context.navigator.audioSession;
  assert.equal(get('#toggle').textContent,'Cancel');
  assert.equal(timers.size,1);
  runTimer(400);await socket.onopen();
@@ -525,6 +537,48 @@ async function test(){
  assert(peer.closed && timers.size===0);
  bufferSeconds=.03;
  console.log('Large WebRTC backlog, media-only resync, cooldown, consent and PC Stop passed');
+ // Simulate an audio session reset across lock, unlock and reconnect.
+ let type='auto',requests=0;
+ context.navigator.audioSession={
+   get type(){return type},set type(value){type=value;requests++}
+ };
+ const hidePage=hidden=>{context.document.hidden=hidden;listeners.visibilitychange()};
+ await startRTC();
+ const lockedPeer=peer,lockedSocket=socket;
+ peer.ontrack({track:{},receiver:{}});
+ peer.change('connected');
+ audio.paused=false;
+ hidePage(true);
+ assert.equal(requests,1); // No reconfiguration while playback mode is still set.
+ for(let i=0;i<3;i++){clock+=2;packets+=200;await heartbeat()}
+ type='auto';hidePage(false);
+ assert.equal(type,'playback');
+ type='auto';hidePage(true);
+ assert.equal(type,'playback');
+ assert.equal(peer,lockedPeer);
+ assert.equal(socket,lockedSocket);
+ assert(!peer.closed && !socket.messages.includes('resync'));
+ audio.paused=true;type='auto';hidePage(false);
+ assert.equal(type,'auto');
+ audio.paused=false;
+ socket.onclose({code:1006});runTimer(1500);
+ assert.equal(type,'playback');
+ await socket.onopen();
+ type='auto';peer.ontrack({track:{},receiver:{}});
+ assert.equal(type,'playback');
+ get('#toggle').click();
+ type='auto';hidePage(true);hidePage(false);
+ assert.equal(type,'auto');
+ assert.equal(timers.size,0);
+ context.navigator.audioSession={set type(value){throw Error('session unavailable')}};
+ await startRTC();
+ peer.ontrack({track:{},receiver:{}});
+ peer.change('connected');
+ hidePage(true);hidePage(false);
+ assert.equal(get('#status').textContent,'Playing from Studio-PC');
+ get('#toggle').click();
+ delete context.navigator.audioSession;
+ console.log('Playback session on Play, lock, unlock and reconnect, with browser fallback passed');
  await startRTC();
  peer.ontrack({track:{},receiver:{}});
  peer.change('connected');await heartbeat();

@@ -20,6 +20,7 @@ pub fn button(
     window: &gtk::Window,
     native: &gtk::CheckButton,
     state: State,
+    url: &str,
 ) -> (gtk::MenuButton, gtk::Button) {
     let button = gtk::MenuButton::new();
     button.set_widget_name("settings-button");
@@ -59,6 +60,31 @@ pub fn button(
     menu.add(&gtk::Separator::new(Orientation::Horizontal));
 
     menu.add(&heading("AnySpeaker"));
+    let help = menu_item("Connection help…", "network-wireless-symbolic");
+    let parent = window.downgrade();
+    let popup = popover.downgrade();
+    let status = state.clone();
+    let address = crate::connection::address(url);
+    help.connect_clicked(move |_| {
+        let Some(window) = parent.upgrade() else {
+            return;
+        };
+        if let Some(popup) = popup.upgrade() {
+            popup.popdown();
+        }
+        let detail = crate::connection::help(status.borrow().page_opened);
+        let title = address
+            .map(|a| format!("Listening on {a}"))
+            .unwrap_or_else(|| "Connection help".into());
+        glib::MainContext::default().spawn_local(async move {
+            let help = Wizard::new(&window, false);
+            help.dialog.set_title("Connection help");
+            help.releases.hide();
+            help.page(&title, &detail, None).await;
+            help.dialog.close();
+        });
+    });
+    menu.add(&help);
     let folder = session::diagnostics_directory();
     let logs = menu_item("Open diagnostics folder", "folder-open-symbolic");
     logs.set_widget_name("open-diagnostics");

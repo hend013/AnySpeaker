@@ -1,6 +1,8 @@
 # Connecting a device to AnySpeaker
 
-Connect your Windows PC, Mac or Linux computer and your listening device to the same trusted local network. Wi-Fi and Ethernet both work. Start AnySpeaker on your computer and scan the QR code with the other device. Try playback before changing any rules.
+Connect your Linux computer and your listening device to the same trusted local network. Wi-Fi and Ethernet both work. Start AnySpeaker on your computer and scan the QR code with the other device. Try playback before changing any rules.
+
+Open **Settings → Connection help** in AnySpeaker. It shows the listening address without the private link. Check that the address belongs to the computer’s Wi-Fi or Ethernet connection on the phone’s network. The request indicator changes when the app receives a request for this launch’s private player page. A request can come from another browser or a link preview. It does not prove audio has connected.
 
 Pairing, audio, controls and optional diagnostics stay on your network. Keep the link private. Anyone on your network with the link could listen to your computer’s audio until you close AnySpeaker.
 
@@ -12,28 +14,6 @@ Pairing, audio, controls and optional diagnostics stay on your network. Keep the
 The app binds to a private IPv4 address. The UDP listener runs only during WebRTC. The receiving device chooses its own source ports. AnySpeaker needs no external relay, inbound public access, router port forwarding or wide range of media ports. Keep the firewall enabled. The pairing page, controls and Adaptive audio use unencrypted HTTP and WebSocket, so use only a network you trust.
 
 **If the page opens but WebRTC stalls**, choose **Adaptive**, then select **Play**. That keeps audio on the existing TCP connection. If the page cannot open, first check the latest QR code, the address in the link and whether guest Wi-Fi, client isolation or a VPN separates the devices. A desktop firewall exception cannot fix an isolated Wi-Fi network. Treat managed networks as managed by their administrator.
-
-## Windows
-
-Use a trusted **Private** network. If Windows prompts for access, avoid granting access on Public networks. The packaged PowerShell helper can create narrower rules for one executable, interface, local IPv4 address and receiving device. Use it only if existing access is insufficient. An existing block rule or managed policy can still take precedence.
-
-In PowerShell, open the installed app folder and inspect the current network profiles and app rules. For an older portable ZIP, use its extracted folder instead. In the preview, use the computer’s exact interface name and set `-Phone` to the IPv4 address of the device you’ll listen on.
-
-```powershell
-Set-Location "$env:LOCALAPPDATA\Programs\AnySpeaker"
-.\Firewall.ps1
-.\Firewall.ps1 -Action Allow -InterfaceAlias "Wi-Fi" -Phone 192.168.1.42 -WebRTC -WhatIf
-```
-
-Check that the reported local address matches the host in your QR link. To apply, run the Allow command without `-WhatIf` in an administrator PowerShell window. Omit `-WebRTC` for TCP alone. Before uninstalling, undo any rules created by this helper. Run `.\Firewall.ps1 -Action Remove` as administrator. Remove and recreate them if either IP or the program location changes. The app itself runs as a regular user.
-
-If local script policy prevents the helper from running, use Windows Defender Firewall with Advanced Security. Create a **Custom** inbound allow rule for the installed AnySpeaker.exe, Private profile only, local TCP port 8090, local address matching your pairing link, remote address matching the receiving device. Repeat for UDP 8090 only if needed. Delete only the rules you created when finished. See [Microsoft’s firewall rule parameters](https://learn.microsoft.com/en-us/powershell/module/netsecurity/new-netfirewallrule).
-
-## macOS
-
-Move AnySpeaker.app to Applications before opening it. Allow [Local Network access](https://support.apple.com/en-gb/guide/mac-help/mchla4f49138/mac) if prompted. Separately allow system audio recording when prompted on first playback.
-
-If incoming connections are blocked, open **System Settings → Network → Firewall → Options**. Add the installed AnySpeaker.app and select **Allow incoming connections**. To undo, remove that app entry or select **Block incoming connections**. Apple’s [application firewall](https://support.apple.com/en-gb/guide/mac-help/-mh11783/mac) grants access per app. For a separate network filter, restrict its rule to the receiving device and ports in the table. Check the app entry again after replacing a locally signed build.
 
 ## Linux
 

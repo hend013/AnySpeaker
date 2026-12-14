@@ -1,6 +1,5 @@
 //! Accept measurements only. Never persist raw messages from a browser.
 use serde::{Deserialize, Serialize};
-#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::{
     fs::{self, DirBuilder, OpenOptions},
@@ -128,15 +127,11 @@ impl Report {
 
 pub fn append(dir: &Path, line: &[u8]) -> io::Result<()> {
     let mut builder = DirBuilder::new();
-    #[cfg(unix)]
     builder.mode(0o700);
     builder.recursive(true).create(dir)?;
     let path = dir.join(FILE);
     if let Ok(meta) = fs::symlink_metadata(&path) {
-        #[cfg(unix)]
         let private = meta.permissions().mode() & 0o077 == 0;
-        #[cfg(windows)]
-        let private = true; // Inherit the current user's LocalAppData ACL.
         if !meta.is_file() || !private {
             return Err(io::Error::other("Expected a private diagnostics file"));
         }
@@ -145,13 +140,7 @@ pub fn append(dir: &Path, line: &[u8]) -> io::Result<()> {
         }
     }
     let mut options = OpenOptions::new();
-    #[cfg(unix)]
     options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
-    }
     options
         .create(true)
         .append(true)

@@ -5,8 +5,11 @@ mod tests;
 
 use crate::{
     audio::Pipeline,
-    capture, player,
+    capture,
+    network::Connection,
+    player,
     protocol::{self, WS_PROTOCOL},
+    transport::Snapshot,
     Result,
 };
 use axum::{
@@ -27,15 +30,35 @@ pub struct Status {
     pub playing: Option<String>,
     pub error: Option<String>,
     pub levels: [u8; 40],
+    pub preferences: Preferences,
+    pub tcp: Option<Snapshot>,
+    pub priority_active: bool,
+    pub page_opened: bool,
     stopped: bool,
     restoring: bool,
     quitting: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Preferences {
+    pub priority: bool,
+    pub capture: capture::Options,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            priority: true,
+            capture: capture::Options::default(),
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct Control {
     status: Arc<Mutex<Status>>,
     stop: watch::Sender<u64>,
+    after_quit: Arc<Mutex<Option<crate::maintenance::Action>>>,
 }
 
 impl Control {
@@ -45,15 +68,35 @@ impl Control {
                 playing: None,
                 error: None,
                 levels: [0; 40],
+                preferences: Preferences::default(),
+                tcp: None,
+                priority_active: false,
+                page_opened: false,
                 stopped: false,
                 restoring: false,
                 quitting: false,
             })),
             stop: watch::channel(0).0,
+            after_quit: Arc::default(),
         }
     }
     pub fn snapshot(&self) -> Status {
         self.status.lock().unwrap().clone()
+    }
+    pub fn configure(&self, preferences: Preferences) -> bool {
+        let mut state = self.status.lock().unwrap();
+        if state.playing.is_some() || state.restoring || state.quitting {
+            return false;
+        }
+        state.preferences = preferences;
+        true
+    }
+    pub fn schedule(&self, action: crate::maintenance::Action) {
+        *self.after_quit.lock().unwrap() = Some(action);
+        self.stop(true);
+    }
+    pub fn take_action(&self) -> Option<crate::maintenance::Action> {
+        self.after_quit.lock().unwrap().take()
     }
     pub fn stop(&self, exit: bool) {
         let mut state = self.status.lock().unwrap();
@@ -78,7 +121,6 @@ pub fn lan() -> Result<Ipv4Addr> {
             if !ip.is_private() || iface.is_p2p || !iface.is_oper_up() {
                 return None;
             }
-            #[cfg(not(windows))]
             if !["en", "eth", "wl"]
                 .iter()
                 .any(|prefix| name.starts_with(prefix))
@@ -114,7 +156,7 @@ struct Server {
     control: Control,
     local: SocketAddr,
     origin: String,
-    capture: fn(Pipeline, &AtomicBool) -> Result<()>,
+    capture: fn(Pipeline, &AtomicBool, capture::Options) -> Result<()>,
 }
 
 pub async fn start(ip: Ipv4Addr, control: Control) -> Result<String> {
@@ -128,14 +170,13 @@ pub async fn start(ip: Ipv4Addr, control: Control) -> Result<String> {
 }
 
 fn player_page() -> String {
-    let mirrors_audio = cfg!(any(windows, target_os = "macos"));
-    player::page(mirrors_audio, &gethostname::gethostname().to_string_lossy())
+    player::page(&gethostname::gethostname().to_string_lossy())
 }
 
 fn launch(
     listener: TcpListener,
     control: Control,
-    capture: fn(Pipeline, &AtomicBool) -> Result<()>,
+    capture: fn(Pipeline, &AtomicBool, capture::Options) -> Result<()>,
     page: String,
 ) -> Result<String> {
     let local = listener.local_addr().map_err(|e| e.to_string())?;
@@ -149,10 +190,14 @@ fn launch(
         capture,
     };
     let page = axum::body::Bytes::from(page);
+    let visits = control.clone();
     let app = Router::new()
         .route(
             &format!("{path}/"),
-            get(move || async move { asset("text/html; charset=utf-8", page) }),
+            get(move || async move {
+                visits.status.lock().unwrap().page_opened = true;
+                asset("text/html; charset=utf-8", page)
+            }),
         )
         .route(
             player::ICON_PATH,
@@ -171,7 +216,7 @@ fn launch(
     tokio::spawn(async move {
         if let Err(e) = axum::serve(
             listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
+            app.into_make_service_with_connect_info::<Connection>(),
         )
         .await
         {
@@ -195,7 +240,7 @@ fn asset(mime: &'static str, body: impl IntoResponse) -> Response {
 
 async fn upgrade(
     State(server): State<Server>,
-    ConnectInfo(remote): ConnectInfo<SocketAddr>,
+    ConnectInfo(connection): ConnectInfo<Connection>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
@@ -205,9 +250,9 @@ async fn upgrade(
         .max_frame_size(65536);
     if headers.get(header::ORIGIN).and_then(|x| x.to_str().ok()) != Some(server.origin.as_str())
         || ws.selected_protocol().is_none()
-        || !matches!(remote.ip(),IpAddr::V4(ip) if ip.is_private() || (ip.is_loopback() && server.local.ip().is_loopback()))
+        || !matches!(connection.remote.ip(),IpAddr::V4(ip) if ip.is_private() || (ip.is_loopback() && server.local.ip().is_loopback()))
     {
         return StatusCode::FORBIDDEN.into_response();
     }
-    ws.on_upgrade(move |socket| session::run(server, socket, remote.ip()))
+    ws.on_upgrade(move |socket| session::run(server, socket, connection))
 }

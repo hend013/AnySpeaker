@@ -1,85 +1,18 @@
 //! On-demand GitHub release checks for the installed GTK build on Linux.
 use crate::Result;
 use gio::{prelude::*, Cancellable};
+#[cfg(test)]
 use semver::Version;
-use serde::Deserialize;
 use soup::prelude::SessionExt;
-use std::{env, fs, os::unix::process::CommandExt, path::PathBuf, process::Command};
+use std::path::PathBuf;
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const API: &str = "repos/hend013/AnySpeaker/releases";
-const ARCHIVE: &str = "AnySpeaker-linux-x64.tar.gz";
-const MAX_ARCHIVE: usize = 64 * 1024 * 1024;
-
-#[derive(Clone, Copy)]
-pub enum Access {
-    Public,
-    GitHubCli,
-}
-
-#[derive(Deserialize)]
-struct Release {
-    tag_name: String,
-    draft: bool,
-    prerelease: bool,
-    assets: Vec<Asset>,
-}
-
-#[derive(Deserialize)]
-struct Asset {
-    name: String,
-    id: u64,
-    size: usize,
-    digest: Option<String>,
-}
-
-pub struct Update {
-    pub version: Version,
-    asset: Asset,
-    access: Access,
-}
-
-pub enum Check {
-    NoAccess,
-    Current(Version),
-    Available(Update),
-}
+pub use crate::release::{Access, Check, VERSION};
+use crate::release::{Asset, Update, API, ARCHIVE};
+#[cfg(test)]
+use crate::release::{Release, MAX_ARCHIVE};
 
 fn parse(bytes: &[u8], access: Access) -> Result<Check> {
-    let release: Release = serde_json::from_slice(bytes)
-        .map_err(|_| "GitHub returned incomplete release information.")?;
-    let version = release
-        .tag_name
-        .strip_prefix('v')
-        .and_then(|number| Version::parse(number).ok())
-        .ok_or("The release has an invalid version number.")?;
-    if release.draft || release.prerelease || !version.pre.is_empty() || !version.build.is_empty() {
-        return Err("This release is not a stable AnySpeaker version.".into());
-    }
-    if version <= Version::parse(VERSION).unwrap() {
-        return Ok(Check::Current(version));
-    }
-    let asset = release
-        .assets
-        .into_iter()
-        .find(|a| a.name == ARCHIVE)
-        .ok_or("There is no Linux x64 download for this release.")?;
-    if !(1..=MAX_ARCHIVE).contains(&asset.size) || asset.id == 0 {
-        return Err("The Linux download has invalid file information.".into());
-    }
-    if !asset
-        .digest
-        .as_deref()
-        .and_then(|s| s.strip_prefix("sha256:"))
-        .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-    {
-        return Err("GitHub did not provide a SHA-256 checksum for this download.".into());
-    }
-    Ok(Check::Available(Update {
-        version,
-        asset,
-        access,
-    }))
+    crate::release::parse(bytes, access, ARCHIVE)
 }
 
 fn read(stream: &gio::InputStream, limit: usize, cancel: &Cancellable) -> Result<Vec<u8>> {
@@ -213,78 +146,11 @@ impl Update {
             );
         }
 
-        let cache = glib::user_cache_dir();
-        fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
-        let stage = Stage(
-            glib::mkdtemp(cache.join("anyspeaker-update-XXXXXX"))
-                .ok_or("Could not create a private update folder.")?,
-        );
-        let package = format!("AnySpeaker-{}-linux-x64", self.version);
-        fs::write(stage.0.join(ARCHIVE), bytes).map_err(|e| e.to_string())?;
-        let result = Command::new("tar")
-            .current_dir(&stage.0)
-            .env_remove("TAR_OPTIONS")
-            .args([
-                "--no-same-owner",
-                "--no-same-permissions",
-                "-xzf",
-                ARCHIVE,
-                &package,
-            ])
-            .status()
-            .map_err(|e| format!("Could not start tar. {e}"))?;
-        if !result.success() || !stage.0.join(&package).join("install.sh").is_file() {
-            return Err("Could not unpack the Linux installer.".into());
-        }
-        Ok(Action::Install(stage, package))
+        crate::maintenance::unpack(bytes, &self.version)
     }
 }
 
-pub struct Stage(PathBuf);
-
-impl Drop for Stage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-pub enum Action {
-    Install(Stage, String),
-    Uninstall,
-}
-
-pub fn installed() -> bool {
-    let bin = glib::home_dir().join(".local/bin/anyspeaker");
-    env::current_exe().is_ok_and(|exe| exe == bin)
-        && glib::user_data_dir()
-            .join("anyspeaker/installed.sha256")
-            .is_file()
-}
-
-impl Action {
-    // Called only after the capture worker has restored audio and the LAN
-    // server has closed. exec releases the binary before the scripts check /proc.
-    pub fn run(self) -> Result<()> {
-        if !installed() {
-            return Err("The installation has changed. Open AnySpeaker again.".into());
-        }
-        let mut cmd = Command::new("bash");
-        cmd.current_dir(glib::home_dir()).args([
-            "-c",
-            include_str!("maintenance.sh"),
-            "anyspeaker",
-        ]);
-        match &self {
-            Self::Install(stage, package) => {
-                cmd.arg("install").arg(&stage.0).arg(package);
-            }
-            Self::Uninstall => {
-                cmd.arg("uninstall");
-            }
-        }
-        Err(format!("Could not start maintenance. {}", cmd.exec()))
-    }
-}
+pub use crate::maintenance::{installed, Action};
 
 #[cfg(test)]
 mod tests {

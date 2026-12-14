@@ -111,6 +111,7 @@ function restartPlayback() {
   if (!ws && !reconnect) return;
   stop();
   attempts = 0;
+  requestPlaybackSession();
   // Unlock Web Audio in the tap gesture, before waiting for the old stream to close.
   if (adaptive()) {
     try {
@@ -258,11 +259,18 @@ function spectrum(frame) {
 }
 spectrum(null);
 
-function output() {
+// Request media playback in the user's tap, before WebRTC negotiation or
+// Web Audio startup. Avoid changing an already active playback session.
+function requestPlaybackSession() {
   try {
-    if (navigator.audioSession) navigator.audioSession.type = 'playback'
+    const session = navigator.audioSession;
+    if (session && session.type !== 'playback') session.type = 'playback';
   } catch {
+    // Browsers can expose the API but reject a change. Keep their default.
   }
+}
+
+function output() {
   const Audio = window.AudioContext || window.webkitAudioContext;
   let a;
   try {
@@ -274,6 +282,7 @@ function output() {
   return a
 }
 document.querySelector('#test').onclick = () => {
+  requestPlaybackSession();
   const a = output(), tone = a.createOscillator(), gain = a.createGain();
   gain.gain.value = .075;
   tone.connect(gain).connect(a.destination);
@@ -349,6 +358,7 @@ function play(resuming) {
     attempts = 0;
     return stop()
   }
+  requestPlaybackSession();
   report.textContent = 'Measuring…';
   document.querySelector('#outputHint').hidden = true;
   stats.dataset.stream = '';
@@ -527,6 +537,7 @@ function play(resuming) {
   }
 };
 document.addEventListener('visibilitychange', () => {
+  if (pc && audio.srcObject && !audio.paused) requestPlaybackSession();
   player?.setHidden(document.hidden);
   if (!document.hidden && ctx && ctx.state !== 'running') ctx.resume().catch(() => {})
 });

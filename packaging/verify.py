@@ -1,7 +1,6 @@
 """Verify the current version's packages on the host that built them."""
 import configparser
 import hashlib
-import struct
 import subprocess
 import sys
 import tarfile
@@ -9,24 +8,13 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from build import DIST, GNOME_FILES, HELP_FILES, NOTICES, source_files, version
+from build import DIST, DOWNLOADS, GNOME_FILES, HELP_FILES, NOTICES, source_files, version
 from linux import formats
-from macos.dmg import verify_dmg
 
 
 def require(condition, error):
     if not condition:
         raise ValueError(error)
-
-
-def verify_windows(binary, installer=False):
-    pe = struct.unpack_from("<I", binary, 60)[0]
-    require(binary[:2] == b"MZ" and binary[pe:pe+4] == b"PE\0\0", "Invalid Windows executable")
-    # Inno's bootstrapper can be 32-bit. tests/windows-install.ps1 checks
-    # the installed payload on the Windows runner before it can be released.
-    if not installer:
-        require(binary[pe+4:pe+6] == b"\x64\x86", "Expected x64 PE")
-    require(b".rsrc" in binary[pe:pe+4096], "Windows resources missing")
 
 
 def verify_archive(path):
@@ -56,9 +44,6 @@ def verify_archive(path):
 
         if prefix.endswith("-source"):
             required = source_files()
-        elif prefix.endswith("-windows-x64"):
-            required = {*HELP_FILES, *NOTICES, "Firewall.ps1", "AnySpeaker.exe"}
-            verify_windows(read("AnySpeaker.exe"))
         elif prefix.endswith("-linux-x64"):
             support = (*HELP_FILES, *NOTICES, *GNOME_FILES, "assets/anyspeaker.png",
                        "firewall-linux.sh", "anyspeaker-gtk")
@@ -130,7 +115,7 @@ def verify_flatpak(path, temp):
     (tree / "var").mkdir()
     subprocess.run([
         "flatpak", "build", "--runtime", "--readonly", tree, "sh", "-ec",
-        "command -v pactl && command -v parec && command -v timeout && "
+        "command -v pactl && command -v parec && command -v timeout && test -x /usr/bin/curl && "
         "/lib64/ld-linux-x86-64.so.2 --list /app/bin/anyspeaker",
     ], stdout=subprocess.DEVNULL, check=True)
 
@@ -156,18 +141,15 @@ def verify(path):
         with tempfile.TemporaryDirectory() as temp:
             check = verify_flatpak if path.suffix == ".flatpak" else verify_appimage
             check(path, Path(temp))
-    elif path.name.endswith("-macos-universal.dmg"):
-        verify_dmg(path, (*HELP_FILES, *NOTICES))
-    elif path.name.endswith("-windows-x64-setup.exe"):
-        verify_windows(path.read_bytes(), installer=True)
     else:
         verify_archive(path)
     print("Verified", path.name)
 
 
 if __name__ == "__main__":
-    downloads = sorted(p for p in DIST.glob(f"AnySpeaker-{version()}-*")
-                       if p.name.endswith((".tar.gz", ".zip", ".exe", ".dmg", ".AppImage", ".flatpak")))
+    ver = version()
+    packages = (DIST / f"AnySpeaker-{ver}-{suffix}" for suffix in (*DOWNLOADS, "source.zip"))
+    downloads = [path for path in packages if path.is_file()]
     if not downloads:
         sys.exit("No downloads found for the current version")
     for download in downloads:

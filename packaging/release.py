@@ -1,21 +1,18 @@
-"""Publish only matching, verified builds from a single native build matrix."""
+"""Publish the three verified Linux packages and their checksums."""
 import hashlib
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 
-from build import DIST, ROOT, version
-
-PLATFORMS = ("linux-x64.tar.gz", "linux-x64.flatpak", "linux-x64.AppImage",
-             "macos-universal.dmg", "windows-x64-setup.exe")
+from build import DIST, DOWNLOADS, ROOT, version
 
 
 def prepare(downloads, out, ver):
     # Stable filenames keep README download links valid across releases.
     checksums = []
     assets = []
-    for suffix in PLATFORMS:
+    for suffix in DOWNLOADS:
         source = downloads / f"AnySpeaker-{ver}-{suffix}"
         data = source.read_bytes()
         actual = hashlib.sha256(data).hexdigest()

@@ -1,6 +1,6 @@
 # Contributing to AnySpeaker
 
-For a bug report, include the computer OS, receiving device model, browser, playback mode and steps that reproduce the problem. Describe whether the browser can open the page and whether desktop audio returns after Stop. If reporting stutter, a few timing readings from the player are usually enough. Remove pairing links, QR codes, identifying details and private addresses before posting.
+For a bug report, include the Linux distribution, desktop environment, installation method, receiving device model, browser, playback mode and steps that reproduce the problem. Describe whether the browser can open the page and whether desktop audio returns after Stop. If reporting stutter, a few timing readings from the player are usually enough. Remove pairing links, QR codes, identifying details and private addresses before posting.
 
 ## Project layout
 
@@ -12,10 +12,12 @@ The [playback guide](GUIDE.md) covers user controls and diagnostics. The [protoc
 | Shared Rust code | `src/player/mod.rs` embeds the player in both apps. `src/protocol.rs` defines commands, `src/flow.rs` handles packets and acknowledgements, and `src/report.rs` validates diagnostics. Both Linux builds use `src/route.rs` to restore audio. |
 | Desktop icons | Both Linux apps use `src/indicator.rs` and the GNOME extension in `packaging/linux/gnome/`. The portable app handles native tray events in `portable/src/tray.rs` and Wayland activation in `portable/src/wayland.rs`. |
 | Linux GTK | `src/main.rs` starts the UI and private server. `src/session.rs` manages the listener, `src/session/` handles capture and diagnostics, and `src/media.rs` drives GStreamer. |
+| Shared desktop features | `src/connection.rs` provides local pairing help, `src/transport.rs` collects TCP and WebRTC measurements, `src/release.rs` checks release metadata and `src/maintenance.rs` manages both installed Linux builds. |
+| Portable settings | `portable/src/settings.rs` drives desktop dialogs, `update.rs` checks downloads and `network.rs` handles socket priority and statistics. |
 | GTK settings | `src/settings.rs` builds the menu and wizard. `src/update.rs` checks GitHub and verifies the download. After audio restoration, the embedded `src/maintenance.sh` runs the installer or uninstaller. |
 | Portable desktop | `portable/src/server.rs` handles pairing and `server/session.rs` handles streaming. `capture.rs`, `audio.rs` and `rtc.rs` handle system audio, codecs and WebRTC. |
 | Tests | Rust tests live beside their modules. `tests/` holds browser, audio, firewall and installer checks. |
-| Distribution | `packaging/` builds and verifies downloads. Each platform has its own directory for installers and helpers. `tools/` rebuilds the icon set and Opus decoder. |
+| Distribution | `packaging/` builds and verifies the archive, AppImage, Flatpak and source ZIP. `packaging/linux/` contains the desktop files, GNOME extension and firewall helper. `tools/` rebuilds the PNG icon and Opus decoder. |
 
 Keep the two Cargo versions in sync. The GTK build uses `target/` and the portable build uses `portable/target/`. When adding files, check that the [source package](PACKAGING.md#build-from-source) includes them.
 
@@ -33,7 +35,7 @@ node tests/playout.cjs
 
 The [packaging guide](PACKAGING.md#checks-before-distribution) covers browser playback, installer checks and release builds.
 
-On Linux, run `bash tests/firewall.sh` to check the [firewall helper](FIREWALL.md#linux) with mock commands. For a real ruleset test, run `bash tests/firewall-netns.sh` as an ordinary user on a host with `ip`, `nft`, `iptables` and unprivileged user namespaces. It creates a disposable network namespace and a dummy interface. It exits if `unshare` fails.
+Run `bash tests/firewall.sh` to check the [firewall helper](FIREWALL.md#linux) with mock commands. For a real ruleset test, run `bash tests/firewall-netns.sh` as an ordinary user on a host with `ip`, `nft`, `iptables` and unprivileged user namespaces. It creates a disposable network namespace and a dummy interface. It exits if `unshare` fails.
 
 ## Linux GTK checks
 
@@ -57,7 +59,7 @@ The Rust tests include a pair of local WebRTC peers that negotiate ICE, send a l
 
 Open [the offline Web Audio test](../tests/webaudio.html) in a desktop browser to check for missing or overlapping samples at buffer boundaries at 44.1 and 48 kHz. It plays no audible sound.
 
-Run `bash tests/desktop.sh --portable` with `pacat` installed to check that a running stream moves to AnySpeaker and returns on Stop and disconnect. The test runs both with and without the Flatpak app ID. Test inside the packaged sandbox as well when changing Flatpak routing.
+Run `bash tests/desktop.sh --portable` with `pacat` and `pw-record` installed to check that a running stream moves to AnySpeaker and returns on Stop and disconnect. The test runs both with and without the Flatpak app ID. Test inside the packaged sandbox as well when changing Flatpak routing.
 
 Run `bash tests/desktop.sh` from a graphical desktop to run the additional integration test. It requires dbus-run-session, PipeWire, pipewire-pulse and WirePlumber with the policy profile. The script creates a separate audio server and a loopback WebSocket on a temporary port. It exercises both capture paths with FLAC and a very quiet 24-bit test tone, a second listener, priority on and off, opt-in TCP measurements, suppressed graphics, delayed and partial acknowledgements, heartbeat expiry and routing cleanup. A simulated Plasma tray checks that the icon registers before pairing, presents the same window both idle and streaming, leaves the connection open on click and stays registered until exit. The desktop Stop button tests cover retry suppression and manual restart. The test also sends a simulated browser report over a real WebSocket and checks consent, rate limiting and storage in a temporary state directory. The last case deliberately stalls a command, so a timeout warning for `isolated_test_output` is expected.
 
@@ -67,4 +69,4 @@ The [AnySpeaker wordmark](../assets/anyspeaker-wordmark.svg) uses Adwaita Sans B
 
 ## Pull requests
 
-Describe the change and the platforms you tested. Distinguish a compile check from playback on a real device. Changes to the player or audio route should cover Stop, reconnect, a second listener and the original desktop output after disconnect. Keep pairing on the private LAN and firewall changes opt-in.
+Describe the change and the Linux distributions and package formats you tested. Distinguish a compile check from playback on a real device. Changes to the player or audio route should cover Stop, reconnect, a second listener and the original desktop output after disconnect. Keep pairing on the private LAN and firewall changes opt-in.

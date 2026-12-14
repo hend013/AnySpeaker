@@ -73,7 +73,7 @@ pub fn build(
     attributes.insert(gtk::pango::AttrInt::new_letter_spacing(-gtk::pango::SCALE));
     title.set_attributes(Some(&attributes));
     header.set_custom_title(Some(&title));
-    let (settings, logs) = crate::settings::button(&window, native, state.clone());
+    let (settings, logs) = crate::settings::button(&window, native, state.clone(), url);
     header.pack_end(&settings);
     header.set_decoration_layout(Some("appmenu:minimize,close"));
     header.set_show_close_button(true);

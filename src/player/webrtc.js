@@ -222,6 +222,8 @@ function monitorRTC(peer) {
     requestBuffer(health, rtcFrameMs);
     e.track.onended = () => recoverRTC(peer);
     audio.srcObject = new MediaStream([e.track]);
+    // A replacement track can arrive without a new Play gesture.
+    requestPlaybackSession();
     audio.play().catch(() => {
       if (peer === pc) {
         audio.controls = true;

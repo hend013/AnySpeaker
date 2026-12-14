@@ -7,4 +7,4 @@ about: Suggest a change to AnySpeaker
 
 **What would you like to change?**
 
-**Which devices or platforms would benefit?**
+**Which Linux desktops or listening devices would benefit?**
