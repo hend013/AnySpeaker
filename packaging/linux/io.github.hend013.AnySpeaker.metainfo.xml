@@ -4,13 +4,14 @@
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
   <name>AnySpeaker</name>
-  <summary>Play your computer’s audio through your phone over Wi-Fi</summary>
+  <summary>Play your computer’s audio through your phone over your local network</summary>
   <developer id="io.github.hend013">
     <name>hend013</name>
   </developer>
   <description>
-    <p>Turn a phone or tablet into a wireless speaker for your Linux desktop. Connect both devices to the same trusted network, scan the private QR code and tap Play in your browser.</p>
-    <p>Choose low-delay playback for videos or lossless stereo for music. When you stop listening, AnySpeaker restores your computer’s audio output.</p>
+    <p>Turn your phone or tablet into a speaker for your Windows PC, Mac or Linux computer. Connect both devices to the same local network over Wi-Fi or Ethernet, scan the QR code and tap Play in your browser.</p>
+    <p>Pairing, audio, controls and optional diagnostics stay on your network. You can listen without internet access.</p>
+    <p>Choose low-delay playback for videos or lossless stereo for music. Stop playback from either device when you’re done.</p>
   </description>
   <launchable type="desktop-id">io.github.hend013.AnySpeaker.desktop</launchable>
   <url type="homepage">https://github.com/hend013/AnySpeaker</url>

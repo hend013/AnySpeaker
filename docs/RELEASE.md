@@ -1,17 +1,18 @@
-## What’s new in AnySpeaker 1.13.0
+## What’s new in AnySpeaker 1.14.0
 
-- Pick **Auto**, **Video**, **Music** or **Smooth** on your phone before tapping **Play**. To customise the connection, audio or buffer, tap the gear and open **Advanced playback**.
-- Find **Playback diagnostics** in the phone’s **Settings** menu and **Open diagnostics folder** in the desktop **Settings** menu. Sharing starts off.
-- Click the tray or menu bar icon to bring AnySpeaker back to the front without interrupting playback. On GNOME, sign out and back in after upgrading the top bar extension.
-- The desktop **Stop** button appears when a listener connects. The phone shows **Cancel** while connecting and **Stop** once connected.
-- On Linux, open the GTK app’s **Settings** gear to find **Advanced capture**, the version number, the GitHub project and the uninstaller. Choose **Check for updates** to download and verify a newer release before restarting. Private releases require a signed-in GitHub CLI.
-- The optional Linux firewall helper now supports nftables and iptables. Run `~/.local/bin/anyspeaker-firewall PHONE_IP` to preview rules for one device. Installing or updating AnySpeaker leaves firewall settings unchanged.
+- Choose **AppImage** to switch audio to your phone without installing AnySpeaker, or **Flatpak** to hear the same audio on your computer and phone. Both downloads are for Linux x64.
+- The Linux desktop installer now adds one launcher. Upgrading removes the old **Uninstall AnySpeaker** shortcut. To uninstall from the GTK app, open **Settings → Uninstall AnySpeaker**.
+- The setup guide covers Windows, Mac and Linux and explains what stays on your local network during playback.
 
 ## Choose your computer
+
+AnySpeaker runs on **Windows, Mac and Linux**. Pairing and playback work entirely over your local Wi-Fi or Ethernet network. Your audio, private link, playback controls and optional diagnostics stay between your devices.
 
 - **Windows x64** — Open **AnySpeaker-windows-x64-setup.exe**, choose **Install**, then **Finish** to start. Find it again in Start.
 - **Mac** — Open **AnySpeaker-macos-universal.dmg**, drag **AnySpeaker** to **Applications**, then open it there. Requires macOS 14.6 or later on Apple silicon or Intel.
 - **Linux x64** — Extract **AnySpeaker-linux-x64.tar.gz**. Run **install.sh** in the extracted folder to install and open the app. In a terminal, use `bash install.sh`. For portable use, run `./anyspeaker`.
+- **Linux AppImage** — Run `chmod +x AnySpeaker-linux-x64.AppImage` and open the file. Requires `pactl` and `parec`. Like the archive, it switches audio to the phone.
+- **Linux Flatpak** — Run `flatpak install --user ./AnySpeaker-linux-x64.flatpak` and open AnySpeaker from the applications menu. This version plays audio on both devices.
 
 You can listen on any device with speakers, a web browser and a way to scan QR codes. Connect both devices to the same trusted network, scan the QR code and select **Play** in the browser. Keep the link private. On Mac, allow local network and system audio access when prompted.
 
@@ -19,8 +20,8 @@ These are early builds. Windows has no publisher signature and the Mac app is lo
 
 ## Remove AnySpeaker
 
-In the Linux GTK app, choose **Settings → Uninstall AnySpeaker**. You can also quit the app and open **Uninstall AnySpeaker** in the applications menu. On Windows, quit the app and choose **Settings → Apps → AnySpeaker → Uninstall**. On Mac, quit the app and move it to the Trash. For a portable copy, delete the extracted folder.
+In the Linux GTK app, choose **Settings → Uninstall AnySpeaker**. For either installed Linux build, you can also quit the app and run `~/.local/bin/anyspeaker-uninstall`. On Windows, quit the app and choose **Settings → Apps → AnySpeaker → Uninstall**. On Mac, quit the app and move it to the Trash. For a portable copy, delete the extracted folder.
 
-Saved diagnostics and any firewall exceptions you added are left in place.
+Delete the AppImage to remove it. For Flatpak, use `flatpak uninstall --user io.github.hend013.AnySpeaker`. Saved diagnostics and any firewall exceptions you added are left in place.
 
 [Setup help](https://github.com/hend013/AnySpeaker#quick-start) · [Ko-fi](https://ko-fi.com/hendo13) · [Buy Me a Coffee](https://buymeacoffee.com/hendo13)

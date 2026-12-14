@@ -6,7 +6,8 @@
 
 <p align="center">
   <strong>My monitor doesn’t have speakers. My&nbsp;phone&nbsp;does.</strong><br>
-  Play your computer’s audio through your phone over Wi-Fi.<br>
+  Play audio from your Windows PC, Mac or Linux computer through your phone.<br>
+  Your audio stays on your local network.<br>
   Scan the QR code and tap <strong>Play</strong>. No phone app or account needed.
 </p>
 
@@ -15,10 +16,10 @@
 </p>
 
 <p align="center">
-  <a href="docs/screenshots/linux.png"><img src="docs/screenshots/linux.png" width="440" align="middle" alt="AnySpeaker on Linux streaming stereo audio, with a live spectrum and a Stop button"></a>
+  <a href="docs/screenshots/linux.png"><img src="docs/screenshots/linux.png" width="440" align="middle" alt="AnySpeaker streaming stereo audio from a computer, with a live spectrum and a Stop button"></a>
   <a href="docs/screenshots/player.png"><img src="docs/screenshots/player.png" width="240" align="middle" alt="Mobile browser player showing the same audio spectrum, four playback presets, speaker EQ and a Settings gear"></a>
   <br>
-  <sub>Audio streaming from the Linux desktop app to the mobile browser player.</sub>
+  <sub>AnySpeaker on your computer and the player in your phone’s browser.</sub>
 </p>
 
 I’ve never been smart enough to buy a monitor with speakers, nor do I want to spend the money on a comfortable headset or a set of speakers.
@@ -35,7 +36,9 @@ AnySpeaker is free and open source. You only need to install it on the **compute
 | --- | --- |
 | **[Windows](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-windows-x64-setup.exe)**<br>10 or 11 · x64 | Open the installer, select **Install**, then **Finish**. You’ll find AnySpeaker in **Start**. |
 | **[Mac](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-macos-universal.dmg)**<br>macOS 14.6+ | Open the disk image, drag **AnySpeaker** into **Applications** and open it from there. The same download works on Apple silicon and Intel. |
-| **[Linux](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.tar.gz)**<br>x64 | Extract the archive and run `bash install.sh` in that folder without sudo. To try it without installing, run `./anyspeaker`. |
+| **[Linux archive](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.tar.gz)**<br>x64 | Extract it and run `bash install.sh` without sudo. Choose this for the GTK app, GNOME top bar button and firewall helper. |
+| **[Linux AppImage](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.AppImage)**<br>x64 | [Make the file executable](docs/GUIDE.md#appimage) and open it. Audio switches to your phone until you stop. |
+| **[Linux Flatpak](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.flatpak)**<br>x64 | [Install the downloaded `.flatpak` file](docs/GUIDE.md#flatpak) and launch AnySpeaker from the applications menu. Audio plays on both devices. |
 
 **A heads-up for Windows and Mac users**<br>
 The Windows installer is unsigned. The Mac app is locally signed and hasn’t been notarised by Apple. Your computer may warn you or block the app. Playback on both platforms still needs testing on real hardware.
@@ -44,13 +47,19 @@ The Windows installer is unsigned. The Mac app is locally signed and hasn’t be
 
 ## Quick start
 
-Connect your phone and computer to the **same trusted Wi-Fi network**. If your computer’s plugged into the same network via Ethernet, that’s fine too. Avoid public Wi-Fi and guest networks.
+Connect your phone and computer to the **same trusted local network**. Both can use Wi-Fi, or your computer can connect by Ethernet. Avoid public Wi-Fi and guest networks.
 
 1. **Open AnySpeaker** on your computer and put on a song or video. On a Mac, allow local network and system audio access when prompted.
 2. **Scan the QR code** with your phone and open the link in your browser. You may see **Not Secure** beside the address because the player uses HTTP.
 3. **Tap Play** and keep that page in the foreground while you listen.
 
-Select **Stop** on either device when you’re done. On Linux, the sound switches to your phone and back again when you stop. On Windows and Mac, you’ll hear it on both devices while you’re streaming.
+Select **Stop** on either device when you’re done. The Linux archive and AppImage switch sound back to your computer. On Windows, Mac and Flatpak, you’ll hear it on both devices while streaming.
+
+### What stays on your network?
+
+**Nothing from your AnySpeaker listening session leaves your network.** Your computer serves the player directly to your browser. Pairing, audio, playback controls and any diagnostics you choose to share stay between your devices. You can pair and listen without internet access.
+
+If you choose **Check for updates** in the Linux GTK app, it contacts GitHub. That request includes no audio, pairing links or diagnostics.
 
 **Keep the QR code and link to yourself.** The player page, controls and Adaptive audio are unencrypted. Anyone on your network with the link could hear your computer’s audio, including notifications. Only one device can listen at a time. The link stops working when you close the desktop app.
 
@@ -85,14 +94,14 @@ Scan the code in the current window. You get a new link each time you open AnySp
 
 The [connection guide](docs/FIREWALL.md) covers firewall settings. The pairing page and Adaptive audio use HTTP and WebSocket over TCP 8090. WebRTC also uses UDP 8090.
 
-On Linux, run `~/.local/bin/anyspeaker-firewall 192.168.1.42` with your phone’s IP address to preview [nftables, iptables, UFW or firewalld rules](docs/FIREWALL.md#linux). The preview makes no changes.
+If you used the Linux archive installer, run `~/.local/bin/anyspeaker-firewall 192.168.1.42` with your phone’s IP address to preview [nftables, iptables, UFW or firewalld rules](docs/FIREWALL.md#linux). The preview makes no changes.
 
 </details>
 
 <details>
 <summary><strong>The page opens but I can’t hear anything.</strong></summary>
 
-Tap **Test speaker**. If you can’t hear the tone, check your phone’s volume and audio output. If you can, check that something’s playing on your computer. On Linux, make sure the app playing the audio is using **AnySpeaker** in the sound mixer.
+Tap **Test speaker**. If you can’t hear the tone, check your phone’s volume and audio output. If you can, check that something’s playing on your computer. For the Linux archive and AppImage, look for **AnySpeaker** in the sound mixer. For Flatpak, play through the computer’s default output.
 
 If there’s still no sound, tap **Stop**, choose **Adaptive** and tap **Play**.
 
@@ -113,7 +122,9 @@ To remove AnySpeaker, undo any [firewall rules](docs/FIREWALL.md) you added. Qui
 
 - **Windows** — Go to **Settings → Apps**, find **AnySpeaker** and choose **Uninstall**.
 - **Mac** — Move **AnySpeaker** from **Applications** to the Trash and eject the disk image.
-- **Linux** — Choose **Settings → Uninstall AnySpeaker** in the GTK app or open **Uninstall AnySpeaker** in the applications menu. You can also run `~/.local/bin/anyspeaker-uninstall`. For a portable copy you ran without installing, delete the extracted folder.
+- **Linux archive** — Choose **Settings → Uninstall AnySpeaker** in the GTK app. For either installed build, you can also quit the app and run `~/.local/bin/anyspeaker-uninstall`. For a portable copy you ran without installing, delete the extracted folder.
+- **AppImage** — Delete the file.
+- **Flatpak** — Run `flatpak uninstall --user io.github.hend013.AnySpeaker`.
 
 Any [saved diagnostics](docs/GUIDE.md#optional-diagnostic-reports) stay on your computer.
 

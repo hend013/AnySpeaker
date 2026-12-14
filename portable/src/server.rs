@@ -124,7 +124,11 @@ pub async fn start(ip: Ipv4Addr, control: Control) -> Result<String> {
     let listener = TcpListener::bind((ip, protocol::PORT))
         .await
         .map_err(|e| format!("Cannot open port 8090. Close any other copy of AnySpeaker. {e}"))?;
-    launch(listener, control, capture::run, player::page())
+    launch(listener, control, capture::run, player_page())
+}
+
+fn player_page() -> String {
+    player::page(cfg!(any(windows, target_os = "macos")) || crate::is_flatpak())
 }
 
 fn launch(

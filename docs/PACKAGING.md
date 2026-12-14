@@ -1,14 +1,15 @@
 # AnySpeaker downloads
 
-Start with the [download links and uninstall instructions](../README.md#download-anyspeaker). Install AnySpeaker only on the computer playing the audio. Connect both devices to the same trusted network and scan the new QR code each time you open the app.
+Choose the [download for Windows, Mac or Linux](../README.md#download-anyspeaker) on the computer playing the audio. Your phone only needs a browser. Connect both devices to the same trusted local network over Wi-Fi or Ethernet and scan the new QR code each time you open the app. Pairing and playback work without internet access.
 
 ## Requirements
 
 - **Windows** — Windows 10 or 11 x64 with a stereo output and an OpenGL-capable driver. The installer creates a Start shortcut for your account and installs into `%LOCALAPPDATA%\Programs\AnySpeaker`. No administrator account is required.
 - **Mac** — macOS 14.6 or later on Apple silicon or Intel. Open the DMG and drag the app to Applications. Select an output-only device such as the built-in speakers. Allow system audio capture and local network access when prompted.
-- **Linux** — An x86-64 glibc desktop with X11 or Wayland, OpenGL, GLib with GIO, coreutils and PulseAudio or PipeWire with PulseAudio compatibility. Install `pactl` and `parec` if missing. Debian and Ubuntu provide them in `pulseaudio-utils`. Extract the whole archive before using `bash install.sh`. It selects GTK when the [desktop dependencies](CONTRIBUTING.md#linux-gtk-checks) are present, otherwise it installs the portable app. Use `./anyspeaker` to run directly.
+- **Linux archive and AppImage** — An x86-64 glibc desktop with X11 or Wayland, OpenGL, GLib with GIO, coreutils and PulseAudio or PipeWire with PulseAudio compatibility. Install `pactl` and `parec` if missing. Debian and Ubuntu provide them in `pulseaudio-utils`. The [AppImage](GUIDE.md#appimage) runs directly. For the archive, extract the whole folder before using `bash install.sh`. It selects GTK when the [desktop dependencies](CONTRIBUTING.md#linux-gtk-checks) are present, otherwise it installs the portable app.
+- **[Linux Flatpak](GUIDE.md#flatpak)** — An x86-64 desktop with Flatpak, OpenGL and a PulseAudio-compatible audio server. The Freedesktop runtime includes the audio tools.
 
-Windows uses [WASAPI loopback](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) and macOS uses a private [Core Audio tap](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps). Both mirror playback without changing the computer output or volume. Select a mono or stereo device before selecting Play. The Mac build rejects devices with a recording input to avoid microphone capture. Linux switches audio to the paired device and restores the previous output when you stop.
+Windows uses [WASAPI loopback](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) and macOS uses a private [Core Audio tap](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps). Both mirror playback without changing the computer output or volume. Select a mono or stereo device before selecting Play. The Mac build rejects devices with a recording input to avoid microphone capture. On Linux, Flatpak mirrors playback. The archive and AppImage switch audio to the paired device and restore the previous output when you stop.
 
 See the [playback guide](GUIDE.md) for setup, stopping and diagnostics. The [firewall guide](FIREWALL.md) explains optional access for TCP 8090 and WebRTC on UDP 8090.
 
@@ -46,7 +47,26 @@ On an x86-64 Linux build host, install a C compiler, pkg-config and the developm
 python3 packaging/build.py linux
 ```
 
-The Linux archive includes the portable app and the GTK app for desktops with the required libraries. Linux builds depend on the host glibc version. Build on the oldest distribution you intend to support. Use `python3 packaging/build.py source` on any build host for a clean source ZIP.
+The Linux archive includes the portable app and the GTK app for desktops with the required libraries. Use `python3 packaging/build.py source` on any build host for a clean source ZIP.
+
+The other two formats use the portable app. Build on the oldest glibc distribution you intend to support. The release workflow uses Ubuntu 24.04. Install the [portable build dependencies](CONTRIBUTING.md#local-checks) and `rsvg-convert` (Ubuntu package `librsvg2-bin`).
+
+**AppImage** needs `appstreamcli` and, on the first build, `curl`. The build downloads [appimagetool](https://github.com/AppImage/appimagetool/releases/tag/1.9.1) and the [type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108) into `target/appimage-tools/` and checks their pinned SHA-256 hashes on every build. It can build and verify without mounting FUSE.
+
+```bash
+python3 packaging/build.py appimage
+```
+
+**Flatpak** needs `flatpak`, `ostree` and the Freedesktop runtime and SDK. The following commands set up a user installation and create a [single-file bundle](https://docs.flatpak.org/en/latest/single-file-bundles.html). The executable is built on the host and must run against the selected runtime’s libraries.
+
+```bash
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
+python3 packaging/build.py flatpak
+python3 packaging/verify.py
+```
+
+The Flatpak uses [sandbox permissions](https://docs.flatpak.org/en/latest/sandbox-permissions.html) for networking, PulseAudio, Wayland, fallback X11 with IPC, graphics and two tray bus names. It requests no home directory or host command access. The app still binds to one private IPv4 address. Distribution through Flathub would be a separate submission.
 
 ## Checks before distribution
 
@@ -66,7 +86,7 @@ bash tests/desktop.sh
 
 1. Set the same new version in both Cargo manifests and update both lockfiles. Review the [release notes](RELEASE.md) and run the checks above. After artwork changes, regenerate platform icons with `python3 tools/icons.py` using `rsvg-convert`.
 2. Push to `main` and open [Build AnySpeaker downloads](https://github.com/hend013/AnySpeaker/actions/workflows/packages.yml). Select **Run workflow** on `main`. For a test build, select one platform or **all** and leave **Publish** unchecked. Actions keeps test downloads for seven days.
-3. To release, check **Publish** and run the workflow. Only when all three native packages pass their checks does the workflow create a release for that commit, tagged with the Cargo version prefixed by `v`. It uploads three downloads and `SHA256SUMS.txt`. The README links automatically follow the latest release. Existing releases are never overwritten.
+3. To release, check **Publish** and run the workflow. After all three platforms pass their checks, the workflow creates a release tagged with the Cargo version prefixed by `v`. It uploads the Windows installer, Mac disk image, Linux archive, AppImage, Flatpak and `SHA256SUMS.txt`. Existing releases are never overwritten.
 
 Publishing always builds all three platforms, regardless of the test selection. The workflow reuses compiled dependencies where available and runs the shared browser checks once. The regular checks workflow builds and verifies the source ZIP separately.
 

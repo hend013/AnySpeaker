@@ -83,7 +83,7 @@ async fn idle(control: &Control) {
 async fn create(capture: fn(Pipeline, &AtomicBool) -> Result<()>) -> (Control, String) {
     let control = Control::new();
     let socket = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let link = launch(socket, control.clone(), capture, player::page()).unwrap();
+    let link = launch(socket, control.clone(), capture, player_page()).unwrap();
     (control, link)
 }
 
@@ -200,7 +200,12 @@ async fn portable_pipewire() {
     let (control, link) = create(capture::run).await;
     let mut ws = listener(&link, "pcm").await;
     assert!(matches!(next(&mut ws).await, Msg::Binary(_)));
-    assert!(sink().starts_with("anyspeaker_"));
+    if crate::is_flatpak() {
+        assert!(player_page().contains("Audio will also play on your computer."));
+        assert_eq!(sink(), "isolated_test_output");
+    } else {
+        assert!(sink().starts_with("anyspeaker_"));
+    }
     control.stop(false);
     expect(&mut ws, "stopped").await;
     idle(&control).await;
@@ -245,7 +250,7 @@ const rtcProbe=setInterval(async()=>{
     }
 },200);
 </script>"#;
-    let page = player::page()
+    let page = player_page()
         + &probe
             .replace("REPORTER", &status.local_addr().unwrap().to_string())
             .replace("TCP_ONLY", if tcp_only { "true" } else { "false" });

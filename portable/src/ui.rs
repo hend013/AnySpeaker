@@ -17,7 +17,11 @@ pub fn run(control: Control, link: Result<String>) -> eframe::Result<()> {
     let pixels = tray::pixels(&icon);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_app_id(APP_ID)
+            .with_app_id(if crate::is_flatpak() {
+                crate::FLATPAK_ID
+            } else {
+                APP_ID
+            })
             .with_inner_size([396., 606.])
             .with_min_inner_size([355., 520.])
             .with_icon(icon),
@@ -184,7 +188,7 @@ impl eframe::App for Window {
                                 _ => "Compressed stereo",
                             }
                         } else {
-                            "Connect both devices to the same Wi-Fi."
+                            "Connect both devices to the same network."
                         };
                         ui.label(RichText::new(detail).size(14.).color(MUTED));
                         visualizer(ui, &mut self.levels, state.levels);

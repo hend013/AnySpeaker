@@ -84,7 +84,10 @@ def appimage(stage, binary, name):
     (appdir / DESKTOP).symlink_to(f"usr/share/applications/{DESKTOP}")
     (appdir / f"{APP_ID}.png").symlink_to(f"usr/{ICON}")
     (appdir / ".DirIcon").symlink_to(f"{APP_ID}.png")
-    subprocess.run([builder, "--appimage-extract-and-run", "--runtime-file", runtime, appdir, output],
+    # Validate modern .metainfo.xml directly. This appimagetool release only
+    # looks for the legacy .appdata.xml filename.
+    subprocess.run(["appstreamcli", "validate", "--no-net", appdir / "usr/share/metainfo" / METAINFO], check=True)
+    subprocess.run([builder, "--appimage-extract-and-run", "--no-appstream", "--runtime-file", runtime, appdir, output],
                    cwd=stage, check=True)
     output.chmod(0o755)
     return output

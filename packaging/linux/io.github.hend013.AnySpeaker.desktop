@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=AnySpeaker
-Comment=Play your computer’s audio through your phone over Wi-Fi
+Comment=Play your computer’s audio through your phone over your local network
 Exec=anyspeaker
 Icon=io.github.hend013.AnySpeaker
 StartupWMClass=anyspeaker

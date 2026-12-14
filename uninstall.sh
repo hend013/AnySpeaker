@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usable from the download and from the installed applications menu.
+# Used by the GTK settings menu and available from the command line.
 set -euo pipefail
 
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -26,7 +26,7 @@ message() {
     esac
 }
 confirm() {
-    local prompt="Remove AnySpeaker and its shortcuts? Saved diagnostics and firewall settings will stay as they are."
+    local prompt="Remove AnySpeaker and its launcher? Saved diagnostics and firewall settings will stay as they are."
     case $dialog in
         zenity) zenity --question --no-markup --title AnySpeaker --text "$prompt" --ok-label Remove --cancel-label Cancel ;;
         kdialog) kdialog --title AnySpeaker --yesno "$prompt" ;;
@@ -101,6 +101,7 @@ for size in 16 24 32 48 64 96 128 256 512; do
     remove_file "$icons/${size}x${size}/apps/anyspeaker.png"
 done
 remove_file "$apps/anyspeaker.desktop"
+# Also handle direct removal of older installations with a separate launcher.
 remove_file "$apps/anyspeaker-uninstall.desktop"
 remove_file "$bin"
 remove_file "$bin-firewall"

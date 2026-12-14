@@ -2,14 +2,14 @@
 //! The browser gets markup, styles and scripts in one HTTP request.
 
 pub const PAIRING_HINT: &str =
-    "Scan the QR code with any device that has\na web browser and speakers, then select Play.";
+    "Scan the QR code and tap Play in your browser.\nYour audio stays on your local network.";
 pub const ICON_PATH: &str = "/anyspeaker.png";
 pub const ICON: &[u8] = include_bytes!("../../assets/anyspeaker.png");
 pub const OPUS: &[u8] = include_bytes!("../../assets/opus.wasm");
 pub const OPUS_LICENSE: &[u8] = include_bytes!("../../assets/opus-LICENSE.txt");
 
-pub fn page() -> String {
-    let hint = if cfg!(any(windows, target_os = "macos")) {
+pub fn page(mirrors_audio: bool) -> String {
+    let hint = if mirrors_audio {
         "Audio will also play on your computer."
     } else {
         "PC audio will switch to this device."
@@ -40,7 +40,9 @@ mod tests {
 
     #[test]
     fn embedded_page_has_no_unresolved_assets() {
-        let html = page();
+        let html = page(false);
+        assert!(html.contains("PC audio will switch to this device."));
+        assert!(page(true).contains("Audio will also play on your computer."));
         assert!(!html.contains("{{output_hint}}"));
         assert!(!html.contains(".js */") && !html.contains(".css */"));
         assert_eq!(html.matches(ICON_PATH).count(), 2);

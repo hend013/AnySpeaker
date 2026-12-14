@@ -16,7 +16,7 @@
 </button></header>
 <canvas id="spectrum" width="800" height="300" aria-label="Live audio spectrum"></canvas>
 <p id="status" role="status">Ready to play</p>
-<div id="stats">{{output_hint}}</div>
+<div id="stats">{{output_hint}}<br>Your audio stays on your local network.</div>
 <button id="toggle">Play</button><audio playsinline autoplay></audio>
 <button id="resumeAudio" hidden>Resume audio</button>
 <small id="guidance" role="status">Keep this page in the foreground while playing.</small>
@@ -45,7 +45,7 @@
 <details><summary id="diagnostics">Playback diagnostics</summary>
 <label class="share" for="share">Send diagnostics to this PC
 <input id="share" class="switch" type="checkbox" role="switch" autocomplete="off" aria-describedby="shareNote"></label>
-<small id="shareNote">Share audio settings, playback timing, buffering, connection statistics and whether this page was hidden over unencrypted local Wi-Fi. No audio or device IDs. The PC keeps recent reports after you switch this off.</small>
+<small id="shareNote">Reports go directly to your computer over your local network without encryption. They include audio settings, playback timing, buffering, connection statistics and whether this page was hidden. They contain no audio or device IDs. Your computer keeps recent reports after you switch this off.</small>
 <small id="shareStatus" role="status">Off · Diagnostics stay on this device</small>
 <div id="report">Select Play to measure streaming.</div>
 <small>RTT measures the network round trip. Video sync estimates delay to Web Audio using half the RTT. Your speaker adds further delay.</small>

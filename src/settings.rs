@@ -313,7 +313,7 @@ impl Wizard {
         }
         let confirmed = self.page(
             "Uninstall AnySpeaker?",
-            "This will stop playback, restore PC audio and remove the app and its shortcuts from your account. Saved diagnostics and firewall settings will stay in place.",
+            "This will stop playback, restore PC audio and remove the app and its launcher from your account. Saved diagnostics and firewall settings will stay in place.",
             Some("Uninstall"),
         ).await;
         Ok(confirmed.then_some(Action::Uninstall))

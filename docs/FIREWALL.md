@@ -1,6 +1,8 @@
 # Connecting a device to AnySpeaker
 
-Connect both devices to the same trusted home network. Start AnySpeaker on your computer and scan the new QR code with the other device. Try playback before changing any rules. Copying the link to another person gives them access to your desktop audio for this launch.
+Connect your Windows PC, Mac or Linux computer and your listening device to the same trusted local network. Wi-Fi and Ethernet both work. Start AnySpeaker on your computer and scan the QR code with the other device. Try playback before changing any rules.
+
+Pairing, audio, controls and optional diagnostics stay on your network. Keep the link private. Anyone on your network with the link could listen to your computer’s audio until you close AnySpeaker.
 
 | What you want to do | Inbound traffic to the computer |
 | --- | --- |
@@ -34,6 +36,8 @@ Move AnySpeaker.app to Applications before opening it. Allow [Local Network acce
 If incoming connections are blocked, open **System Settings → Network → Firewall → Options**. Add the installed AnySpeaker.app and select **Allow incoming connections**. To undo, remove that app entry or select **Block incoming connections**. Apple’s [application firewall](https://support.apple.com/en-gb/guide/mac-help/-mh11783/mac) grants access per app. For a separate network filter, restrict its rule to the receiving device and ports in the table. Check the app entry again after replacing a locally signed build.
 
 ## Linux
+
+The helper ships with the Linux archive. AppImage and Flatpak users can also run it from the extracted archive on the host. All formats use the same ports.
 
 Installing, updating or opening AnySpeaker leaves your firewall alone. If pairing is blocked, **preview** the options as your desktop user. Replace `192.168.1.42` with the receiving device’s private IPv4 address.
 

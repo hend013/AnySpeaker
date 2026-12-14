@@ -7,7 +7,8 @@ import tempfile
 
 from build import DIST, ROOT, version
 
-PLATFORMS = ("linux-x64.tar.gz", "macos-universal.dmg", "windows-x64-setup.exe")
+PLATFORMS = ("linux-x64.tar.gz", "linux-x64.flatpak", "linux-x64.AppImage",
+             "macos-universal.dmg", "windows-x64-setup.exe")
 
 
 def prepare(downloads, out, ver):

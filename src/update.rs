@@ -1,4 +1,4 @@
-//! On-demand GitHub release checks for the installed Linux desktop app.
+//! On-demand GitHub release checks for the installed GTK build on Linux.
 use crate::Result;
 use gio::{prelude::*, Cancellable};
 use semver::Version;

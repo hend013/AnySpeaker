@@ -57,7 +57,7 @@ fn serve(
     let root = path.to_string();
     let decoder = format!("{path}opus.wasm");
     let license = format!("{path}opus-LICENSE.txt");
-    let page = player::page();
+    let page = player::page(false);
     server.add_handler(Some(path), move |_, msg, route, _| {
         if route != root && route != decoder && route != license {
             msg.set_status(404, None);

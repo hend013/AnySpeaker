@@ -2,11 +2,13 @@
 
 ## Quick start
 
-You can listen on any device with speakers, a web browser and a way to scan QR codes.
+Run AnySpeaker on **Windows, Mac or Linux**. Listen on a phone, tablet or another device with speakers and a web browser.
 
-1. Open AnySpeaker on the computer playing the audio. Connect both devices to the same trusted network.
+1. Connect both devices to the same trusted local network over Wi-Fi or Ethernet. Open AnySpeaker on the computer playing the audio.
 2. On the other device, scan the private QR code, open the link in a web browser and select **Play**. Only one device can listen at a time.
 3. Select **Stop** on either device to end playback. Close the desktop app to expire the link.
+
+**Playback works without internet access.** Your computer sends audio directly to the browser. Pairing, audio, controls and optional diagnostics stay on your local network. The optional GitHub update check is separate from playback.
 
 If pairing fails, see [Connecting a device](FIREWALL.md). For dropouts, start with [If it stutters](#if-it-stutters). For video, try the [sync check](sync.html) on your computer.
 
@@ -27,6 +29,36 @@ Quit AnySpeaker before updating or removing it. On Windows, choose **Settings �
 
 ## Linux
 
+Choose one x64 download from the [release assets](https://github.com/hend013/AnySpeaker/releases). AppImage and Flatpak use the portable Rust app. The archive includes the GTK app, GNOME extension and optional firewall helper. Close any other copy before starting.
+
+### AppImage
+
+In the download folder, make the file executable and start it.
+
+```bash
+chmod +x AnySpeaker-linux-x64.AppImage
+./AnySpeaker-linux-x64.AppImage
+```
+
+If FUSE is unavailable, use `./AnySpeaker-linux-x64.AppImage --appimage-extract-and-run`. You need `pactl` and `parec` on the computer. Debian and Ubuntu provide both in `pulseaudio-utils`. Sound switches to the phone while you listen. To update, quit the app, replace the file and make it executable again. To uninstall, delete it.
+
+### Flatpak
+
+With Flatpak installed, open the downloaded bundle in your software centre or use these commands.
+
+```bash
+flatpak install --user ./AnySpeaker-linux-x64.flatpak
+flatpak run io.github.hend013.AnySpeaker
+```
+
+The first install may ask to download the Freedesktop runtime from Flathub. AnySpeaker itself comes from the downloaded bundle. Open it from the applications menu after installation.
+
+Flatpak mirrors your default audio output. You’ll hear both the computer and phone. To change the output you’re sharing, stop playback, select the new default output and tap **Play** again. For phone-only playback, use the archive or AppImage.
+
+To update, close AnySpeaker and install the new bundle with `flatpak install --user --reinstall ./AnySpeaker-linux-x64.flatpak`. To remove it, run `flatpak uninstall --user io.github.hend013.AnySpeaker`.
+
+### Linux archive
+
 Download the [Linux x64 archive](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.tar.gz), extract it and run **install.sh** in the extracted folder. If your file manager opens it as text, open a terminal in that folder and run `bash install.sh`. Use your desktop account without sudo. The app opens automatically after installation. Scan the QR code and select **Play**.
 
 The installer chooses the integrated GTK app when its dependencies are available. Otherwise it installs the portable app with the same launcher. Both use the browser player described below. For a one-off session, run `./anyspeaker` directly without installing.
@@ -43,13 +75,13 @@ If there’s a newer release, select **Download update**. You can keep listening
 
 For a manual update, quit AnySpeaker and run the new installer. Use `bash install.sh --no-start` to keep it closed. The installed app lives at `~/.local/bin/anyspeaker`.
 
-To uninstall from the GTK app, select **Settings → Uninstall AnySpeaker** and confirm. You can also quit the app and open **Uninstall AnySpeaker** in the applications menu, run `~/.local/bin/anyspeaker-uninstall` or use `bash uninstall.sh` in the extracted folder. For installations older than 1.12, run the new installer once to add the uninstaller. It removes the installed app, launchers, icons and GNOME extension while preserving modified files and saved diagnostics. [Firewall exceptions](FIREWALL.md) remain under your control.
+To uninstall from the GTK app, select **Settings → Uninstall AnySpeaker** and confirm. For either installed build, you can also quit the app and run `~/.local/bin/anyspeaker-uninstall` or use `bash uninstall.sh` in the extracted folder. For installations older than 1.12, run the new installer once to add the uninstaller. It removes the installed app, launcher, icons and GNOME extension while preserving modified files and saved diagnostics. [Firewall exceptions](FIREWALL.md) remain under your control.
 
 When upgrading, the installer replaces recognised older launchers and carries over the GNOME button setting. It leaves customised legacy files in place. If the new diagnostics folder does not exist, the installer moves the previous folder to `$XDG_STATE_HOME/anyspeaker/`. If both folders exist, it keeps them separate.
 
 ### Stopping a stream from the desktop
 
-Click **Stop** in the desktop window to end playback and restore your previous PC output. The window stays open and the private link still works. Select **Play** in the browser to resume without scanning the QR code again.
+Click **Stop** in the desktop window to end playback. The archive and AppImage restore your previous PC output. Flatpak leaves it in place. The window stays open and the private link still works. Select **Play** in the browser to resume without scanning the QR code again.
 
 Use **−** to minimise the desktop window while audio keeps playing. The desktop pauses its animation until the window is restored. The browser can still display the spectrum. Use **×** in the title bar to stop any active stream and exit the app.
 
@@ -148,7 +180,8 @@ After the first report, choose **Settings → Open diagnostics folder** in the d
 
 | Computer | Diagnostics folder |
 | --- | --- |
-| Linux | `$XDG_STATE_HOME/anyspeaker/`, normally `~/.local/state/anyspeaker/` |
+| Linux archive and AppImage | `$XDG_STATE_HOME/anyspeaker/`, normally `~/.local/state/anyspeaker/` |
+| Flatpak | `~/.var/app/io.github.hend013.AnySpeaker/.local/state/anyspeaker/` |
 | Windows | `%LOCALAPPDATA%\anyspeaker` |
 | macOS | `~/Library/Application Support/anyspeaker/` |
 

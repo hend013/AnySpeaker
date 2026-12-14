@@ -2,6 +2,8 @@
 
 ## Linux routing
 
+The Flatpak uses `parec --device @DEFAULT_MONITOR@` to mirror the desktop output. PipeWire can deny a sandboxed client permission to change the default sink. This mode leaves the output untouched and never selects a microphone. The routing steps below apply to the archive and AppImage.
+
 The desktop selects a temporary virtual output and moves currently playing streams from the old default. A missing heartbeat starts cleanup after about nine seconds. The desktop stays responsive and reserves the listener slot until cleanup finishes. Each pactl command has a 1.5 second deadline followed by a 250 ms grace period. If routing fails, hover over **Check PC audio** for details and check the default output in the PC mixer. Both visualisers show the same live spectrum measured before compression, so the display can lead the sound by the buffered duration.
 
 Both Linux builds own `org.anyspeaker.Window` on the local session bus while the window exists. The GNOME extension watches that name and focuses the owner's window. Plasma discovers the StatusNotifierItem through its tray watcher and calls `Activate` to show the window. On Wayland it can first pass a single-use token through `ProvideXdgActivationToken`. These actions leave playback unchanged.

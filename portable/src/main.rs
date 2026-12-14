@@ -26,6 +26,12 @@ use protocol::{APP_ID, TITLE};
 use std::path::PathBuf;
 type Result<T> = std::result::Result<T, String>;
 
+const FLATPAK_ID: &str = "io.github.hend013.AnySpeaker";
+
+fn is_flatpak() -> bool {
+    cfg!(target_os = "linux") && std::env::var("FLATPAK_ID").as_deref() == Ok(FLATPAK_ID)
+}
+
 fn directory() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let base = PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support");

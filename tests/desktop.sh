@@ -42,6 +42,7 @@ pactl set-default-sink isolated_test_output
 if [[ ${ANYSPEAKER_TEST_PORTABLE:-} == 1 ]]; then
     timeout 15s cargo test --manifest-path portable/Cargo.toml --locked --release -- --ignored --exact tray::tests::linux_activation --nocapture
     timeout 30s cargo test --manifest-path portable/Cargo.toml --locked --release -- --ignored --exact server::tests::portable_pipewire --nocapture
+    FLATPAK_ID=io.github.hend013.AnySpeaker timeout 30s cargo test --manifest-path portable/Cargo.toml --locked --release -- --ignored --exact server::tests::portable_pipewire --nocapture
     exit
 fi
 # Exercise a timeout on the final restoration without delaying other commands.

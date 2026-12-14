@@ -10,6 +10,8 @@ export GSETTINGS_BACKEND=memory XDG_CURRENT_DESKTOP=GNOME
 export PATH="$temp/tools:$PATH" LOG="$temp/actions"
 bundle="$temp/Extracted app"
 apps="$XDG_DATA_HOME/applications"
+old_launcher="$apps/anyspeaker-uninstall.desktop"
+receipt="$XDG_DATA_HOME/anyspeaker/installed.sha256"
 extension="$XDG_DATA_HOME/gnome-shell/extensions/anyspeaker@anyspeaker.local"
 icons="$XDG_DATA_HOME/icons/hicolor"
 bin="$HOME/.local/bin/anyspeaker"
@@ -72,18 +74,24 @@ cmp "$bin-firewall" packaging/linux/firewall-linux.sh
 "$bin-firewall" --help | grep -q -- --install
 cmp "$extension/extension.js" packaging/linux/gnome/extension.js
 grep -Fqx "Exec=\"$bin\"" "$apps/anyspeaker.desktop"
-grep -Fqx "Exec=\"$bin-uninstall\"" "$apps/anyspeaker-uninstall.desktop"
+[[ -x $bin-uninstall && ! -e $old_launcher && ! -L $old_launcher ]]
 if command -v desktop-file-validate >/dev/null; then
-    desktop-file-validate "$apps/anyspeaker.desktop" "$apps/anyspeaker-uninstall.desktop"
+    desktop-file-validate "$apps/anyspeaker.desktop"
 fi
 [[ -f $icons/16x16/apps/anyspeaker.png && -f $icons/512x512/apps/anyspeaker.png ]]
+# An upgrade retires only the old launcher recorded by the previous installer.
+printf '[Desktop Entry]\nExec="%s"\n' "$bin-uninstall" > "$old_launcher"
+sha256sum -- "$old_launcher" >> "$receipt"
 "$bundle/install.sh" --no-start
+[[ ! -e $old_launcher && ! -L $old_launcher && -x $bin-uninstall ]]
+if grep -Fq -- "$old_launcher" "$receipt"; then exit 1; fi
+grep -Fxq -- "$(sha256sum -- "$bin-uninstall")" "$receipt"
 [[ $(grep -c '^started' "$LOG") == 1 && $(grep -c '^gjs$' "$LOG") == 1 ]]
 "$bin-uninstall" </dev/null
 [[ -x $bin ]]
 grep -q '^--question$' "$LOG"
 
-# Menu uninstall still works after the extracted folder has moved.
+# The installed helper still works after the extracted folder has moved.
 mv "$bundle" "$temp/moved"
 ANSWER=yes "$bin-uninstall" </dev/null
 [[ ! -e $bin && ! -e $bin-uninstall && ! -e $bin-firewall && ! -d $extension ]]
@@ -99,16 +107,29 @@ bundle="$temp/moved"
 MISSING_PLUGIN=webrtcbin "$bundle/install.sh"
 wait_for_start portable
 cmp "$bin" "$bundle/anyspeaker"
+[[ ! -e $old_launcher && ! -L $old_launcher && -x $bin-uninstall ]]
 cmp "$bin-firewall" packaging/linux/firewall-linux.sh
 cmp "$extension/extension.js" packaging/linux/gnome/extension.js
 cmp "$extension/anyspeaker.png" assets/anyspeaker.png
 [[ -e $icons/512x512/apps/anyspeaker.png ]]
+# Preserve a customised file and never follow a symlink, even if its target
+# has the same bytes as the old installer's launcher.
+echo 'original' > "$old_launcher"
+sha256sum -- "$old_launcher" >> "$receipt"
+echo 'custom' >> "$old_launcher"
+MISSING_PLUGIN=webrtcbin "$bundle/install.sh" --no-start
+grep -qx 'custom' "$old_launcher"
+ln -sf "$apps/other.desktop" "$old_launcher"
+sha256sum -- "$old_launcher" >> "$receipt"
+MISSING_PLUGIN=webrtcbin "$bundle/install.sh" --no-start
+[[ -L $old_launcher ]]
 echo 'custom launcher' > "$apps/anyspeaker.desktop"
 echo 'custom helper' > "$bin-firewall"
 ln -sf "$apps/other.desktop" "$icons/512x512/apps/anyspeaker.png"
 "$bundle/uninstall.sh" --yes
 "$bundle/uninstall.sh" --yes
-[[ ! -e $bin && ! -e $extension && -L $icons/512x512/apps/anyspeaker.png ]]
+[[ ! -e $bin && ! -e $extension && -L $icons/512x512/apps/anyspeaker.png && -L $old_launcher ]]
+unlink "$old_launcher"
 grep -q 'custom helper' "$bin-firewall"
 grep -q 'custom launcher' "$apps/anyspeaker.desktop"
 grep -q 'unrelated' "$apps/other.desktop"
@@ -146,6 +167,7 @@ mv "$bundle/source/firewall-linux.sh" "$bundle/packaging/linux/"
 mv "$bundle/source/assets" "$bundle/"
 "$bundle/install.sh"
 cmp "$HOME/.local/bin/anyspeaker" "$bundle/target/release/anyspeaker"
+[[ ! -e $HOME/.local/share/applications/anyspeaker-uninstall.desktop ]]
 cmp "$HOME/.local/bin/anyspeaker-firewall" packaging/linux/firewall-linux.sh
 extension="$HOME/.local/share/gnome-shell/extensions/anyspeaker@anyspeaker.local"
 [[ ! -e $extension ]]

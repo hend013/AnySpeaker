@@ -76,7 +76,7 @@ sizes=(16 24 32 48 64 96 128 256 512)
 if ! prepare_gtk; then
     [[ $support != . ]] || fail 'Check the Linux build instructions in docs/CONTRIBUTING.md.'
     command -v parec >/dev/null || fail 'Install the PulseAudio tools (pactl and parec) and run the installer again.'
-    echo "Installing the portable build with desktop shortcuts. GTK integration is unavailable."
+    echo "Installing the portable build with a desktop launcher. GTK integration is unavailable."
     binary=./anyspeaker
     sizes=(512)
     install -Dm644 "$support/assets/anyspeaker.png" "$stage/icons/512x512/apps/anyspeaker.png"
@@ -86,7 +86,7 @@ fi
 # Keep checksums from earlier installs for optional icons and GNOME files.
 mkdir -p "$apps" "$(dirname "$bin")" "$data/anyspeaker"
 if [[ -f $receipt && ! -L $receipt ]]; then
-    cp -- "$receipt" "$stage/installed"
+    sed '/\/anyspeaker-uninstall\.desktop$/d' "$receipt" > "$stage/installed"
 fi
 put() {
     local temp
@@ -123,19 +123,6 @@ EOF
 }
 
 desktop_entry AnySpeaker anyspeaker > "$stage/launcher"
-terminal=true
-if command -v zenity >/dev/null || command -v kdialog >/dev/null; then
-    terminal=false
-fi
-cat > "$stage/uninstaller" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Uninstall AnySpeaker
-Exec=$(desktop_exec "$bin-uninstall")
-Icon=edit-delete
-Terminal=$terminal
-Categories=Settings;
-EOF
 for size in "${sizes[@]}"; do
     icon="${size}x${size}/apps/anyspeaker.png"
     put 644 "$stage/icons/$icon" "$icons/$icon"
@@ -144,10 +131,15 @@ put 755 "$binary" "$bin"
 put 755 uninstall.sh "$bin-uninstall"
 put 755 "$linux/firewall-linux.sh" "$bin-firewall"
 put 644 "$stage/launcher" "$launcher"
-put 644 "$stage/uninstaller" "$apps/anyspeaker-uninstall.desktop"
 
 # Upgrade earlier installations. Only retire recognised files, leaving
 # customised launchers, binaries and artwork intact.
+old_uninstaller="$apps/anyspeaker-uninstall.desktop"
+if [[ -f $old_uninstaller && ! -L $old_uninstaller && -f $receipt && ! -L $receipt ]] &&
+   grep -Fxq -- "$(sha256sum -- "$old_uninstaller")" "$receipt"; then
+    rm -- "$old_uninstaller"
+fi
+
 matches_sha() {
     [[ -f "$1" && ! -L "$1" ]] && [[ "$(sha256sum < "$1")" == "$2  -" ]]
 }
@@ -248,7 +240,7 @@ if [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* &&
 fi
 sort -u "$stage/installed" > "$stage/receipt"
 mv -T -- "$stage/receipt" "$receipt"
-echo 'Installed. Find AnySpeaker or Uninstall AnySpeaker in your applications menu.'
+echo 'Installed. Find AnySpeaker in your applications menu.'
 echo 'If pairing is blocked, preview firewall rules with ~/.local/bin/anyspeaker-firewall PHONE_IPV4.'
 if [[ $start == true && -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
     (cd -- "$HOME" && exec nohup "$bin") </dev/null >/dev/null 2>&1 &
