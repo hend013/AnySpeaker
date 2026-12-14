@@ -57,9 +57,7 @@ Select **Stop** on either device when you’re done. On Linux, sound switches ba
 
 <!-- demo:start -->
 <p align="center">
-  <a href="docs/demo/anyspeaker.mp4"><img src="docs/demo/anyspeaker.gif" width="800" alt="Open AnySpeaker on the computer, scan its QR code with your phone, open the link and tap Play. Both devices show the music playing."></a><br>
-  <strong><a href="docs/demo/anyspeaker.mp4">Watch the demo (16s, silent MP4)</a></strong><br>
-  <sub>The camera view is illustrated. To connect, scan the QR code in your own AnySpeaker window.</sub>
+  <a href="docs/demo/anyspeaker.mp4"><img src="docs/demo/anyspeaker.gif" width="800" alt="Open AnySpeaker on the computer, scan its QR code with your phone, open the link and tap Play. Both devices show the music playing."></a>
 </p>
 <!-- demo:end -->
 
