@@ -1,5 +1,6 @@
 mod brand;
 mod flow;
+mod indicator;
 mod media;
 mod network;
 mod player;
@@ -7,7 +8,9 @@ mod protocol;
 mod report;
 mod route;
 mod session;
+mod settings;
 mod ui;
+mod update;
 
 use gtk::prelude::*;
 use protocol::{APP_ID, TITLE, WS_PROTOCOL};
@@ -192,6 +195,7 @@ fn start() -> Result<()> {
         .map_err(|e| e.to_string())?;
     let window = ui::build(&url, &pix, &native, &priority, state.clone())?;
     window.show_all();
+    let _indicator = ui::indicator(&window).map_err(|e| eprintln!("Tray icon unavailable: {e}"));
     for sig in [2, 15] {
         let st = state.clone();
         glib::unix_signal_add_local_once(sig, move || session::request_quit(&st));
@@ -200,8 +204,12 @@ fn start() -> Result<()> {
     glib::timeout_add_local(Duration::from_millis(50), move || session::poll(&st));
     gtk::main();
     ServerExt::disconnect(&server);
+    let action = state.borrow_mut().after_quit.take();
     if let Some(warning) = state.borrow().warning.as_ref() {
         return Err(format!("Check your desktop audio output.\n{warning}"));
+    }
+    if let Some(action) = action {
+        return action.run();
     }
     Ok(())
 }

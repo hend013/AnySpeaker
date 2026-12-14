@@ -1,3 +1,12 @@
+## What’s new in AnySpeaker 1.13.0
+
+- Pick **Auto**, **Video**, **Music** or **Smooth** on your phone before tapping **Play**. To customise the connection, audio or buffer, tap the gear and open **Advanced playback**.
+- Find **Playback diagnostics** in the phone’s **Settings** menu and **Open diagnostics folder** in the desktop **Settings** menu. Sharing starts off.
+- Click the tray or menu bar icon to bring AnySpeaker back to the front without interrupting playback. On GNOME, sign out and back in after upgrading the top bar extension.
+- The desktop **Stop** button appears when a listener connects. The phone shows **Cancel** while connecting and **Stop** once connected.
+- On Linux, open the GTK app’s **Settings** gear to find **Advanced capture**, the version number, the GitHub project and the uninstaller. Choose **Check for updates** to download and verify a newer release before restarting. Private releases require a signed-in GitHub CLI.
+- The optional Linux firewall helper now supports nftables and iptables. Run `~/.local/bin/anyspeaker-firewall PHONE_IP` to preview rules for one device. Installing or updating AnySpeaker leaves firewall settings unchanged.
+
 ## Choose your computer
 
 - **Windows x64** — Open **AnySpeaker-windows-x64-setup.exe**, choose **Install**, then **Finish** to start. Find it again in Start.
@@ -10,7 +19,7 @@ These are early builds. Windows has no publisher signature and the Mac app is lo
 
 ## Remove AnySpeaker
 
-Quit the app first. On Windows, choose **Settings → Apps → AnySpeaker → Uninstall**. On Mac, move **AnySpeaker** from Applications to the Trash. On Linux, open **Uninstall AnySpeaker** in the applications menu. For a portable copy, delete the extracted folder.
+In the Linux GTK app, choose **Settings → Uninstall AnySpeaker**. You can also quit the app and open **Uninstall AnySpeaker** in the applications menu. On Windows, quit the app and choose **Settings → Apps → AnySpeaker → Uninstall**. On Mac, quit the app and move it to the Trash. For a portable copy, delete the extracted folder.
 
 Saved diagnostics and any firewall exceptions you added are left in place.
 

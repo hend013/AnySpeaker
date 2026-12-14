@@ -103,6 +103,7 @@ done
 remove_file "$apps/anyspeaker.desktop"
 remove_file "$apps/anyspeaker-uninstall.desktop"
 remove_file "$bin"
+remove_file "$bin-firewall"
 remove_file "$bin-uninstall"
 rm -- "$receipt"
 rmdir --ignore-fail-on-non-empty -- "$data/anyspeaker"

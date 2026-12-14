@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=AnySpeaker
+Comment=Play your computer’s audio through your phone over Wi-Fi
+Exec=anyspeaker
+Icon=io.github.hend013.AnySpeaker
+StartupWMClass=anyspeaker
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=Sound;Speaker;Phone;Stream;

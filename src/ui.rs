@@ -1,9 +1,8 @@
 use crate::{
-    brand,
+    brand, indicator,
     player::PAIRING_HINT,
     protocol::{APP_ID, TITLE},
-    report,
-    session::{self, request_quit, stop, State, StopReason},
+    session::{request_quit, stop, State, StopReason},
     Result,
 };
 use gtk::cairo::{LineCap, LinearGradient};
@@ -32,6 +31,22 @@ pub fn wifi_priority_option() -> gtk::CheckButton {
         .build()
 }
 
+pub fn indicator(window: &gtk::Window) -> Result<indicator::Indicator> {
+    // GIO dispatches calls on the main context that registered the object.
+    let window = glib::SendWeakRef::from(window.downgrade());
+    let pixels = brand::icon(indicator::SIZE)?.read_pixel_bytes().to_vec();
+    indicator::Indicator::new(pixels, move |token| {
+        if let Some(window) = window.upgrade() {
+            if let Some(token) = token {
+                window.set_startup_id(&token);
+            }
+            window.deiconify();
+            window.present();
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+
 pub fn build(
     url: &str,
     pix: &gtk::gdk_pixbuf::Pixbuf,
@@ -58,6 +73,8 @@ pub fn build(
     attributes.insert(gtk::pango::AttrInt::new_letter_spacing(-gtk::pango::SCALE));
     title.set_attributes(Some(&attributes));
     header.set_custom_title(Some(&title));
+    let (settings, logs) = crate::settings::button(&window, native, state.clone());
+    header.pack_end(&settings);
     header.set_decoration_layout(Some("appmenu:minimize,close"));
     header.set_show_close_button(true);
     header.set_widget_name("anyspeaker-header");
@@ -122,29 +139,10 @@ pub fn build(
         button.set_label("Link copied")
     });
     col.add(&copy);
-    let folder = session::diagnostics_directory();
-    let logs = gtk::Button::with_label("Open diagnostics folder");
-    logs.set_tooltip_text(folder.to_str());
-    logs.set_no_show_all(true);
-    let previous_logs = folder.join(report::FILE).is_file();
-    logs.set_visible(previous_logs);
-    logs.connect_clicked(move |_| {
-        gio::AppInfo::launch_default_for_uri_async(
-            &gio::File::for_path(&folder).uri(),
-            None::<&gio::AppLaunchContext>,
-            None::<&gio::Cancellable>,
-            |result| {
-                if let Err(e) = result {
-                    eprintln!("Could not open diagnostics folder: {e}");
-                }
-            },
-        );
-    });
-    col.add(&logs);
     let foot = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let stop_button = gtk::Button::with_label("Stop");
     stop_button.set_widget_name("stop-stream");
-    stop_button.set_sensitive(false);
+    stop_button.set_no_show_all(true);
     let st = state.clone();
     stop_button.connect_clicked(move |_| stop(&st, StopReason::Desktop));
     window.connect_delete_event({
@@ -154,16 +152,8 @@ pub fn build(
             glib::Propagation::Stop
         }
     });
-    let options = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    let advanced = gtk::Expander::new(Some("Advanced capture"));
-    advanced.add(native);
-    advanced.set_tooltip_text(Some(
-        "PulseAudio compatibility is the default on each launch.",
-    ));
-    options.add(&advanced);
-    options.add(priority);
+    foot.pack_start(priority, false, false, 0);
     let priority = priority.clone();
-    foot.pack_start(&options, false, false, 0);
     stop_button.set_valign(gtk::Align::Center);
     foot.pack_end(&stop_button, false, false, 0);
     col.add(&foot);
@@ -184,15 +174,15 @@ pub fn build(
     let hidden = minimized.clone();
     glib::timeout_add_local(Duration::from_millis(100), move || {
         let session = st.borrow();
-        if session.diagnostics_saved() && !logs.is_visible() {
-            logs.show();
+        if session.diagnostics_saved() && !logs.is_sensitive() {
+            logs.set_sensitive(true);
         }
         let codec = session.status();
         if last != codec {
             let idle = matches!(codec, "idle" | "warning");
             native.set_sensitive(idle);
             priority.set_sensitive(idle);
-            stop_button.set_sensitive(!idle && codec != "stopping");
+            stop_button.set_visible(!idle && codec != "stopping");
             status.set_text(match codec {
                 "stopping" => "Restoring PC audio…",
                 "warning" => "Check PC audio",
@@ -220,7 +210,7 @@ pub fn build(
             } else if idle {
                 PAIRING_HINT
             } else {
-                "Stop here, in the browser or from the panel."
+                "Select Stop here or in the browser."
             });
             qr.set_visible(idle);
             copy.set_visible(idle);

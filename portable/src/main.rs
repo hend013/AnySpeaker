@@ -3,6 +3,9 @@ mod audio;
 mod capture;
 #[path = "../../src/flow.rs"]
 mod flow;
+#[cfg(target_os = "linux")]
+#[path = "../../src/indicator.rs"]
+mod indicator;
 #[path = "../../src/player/mod.rs"]
 mod player;
 #[path = "../../src/protocol.rs"]
@@ -14,7 +17,10 @@ mod report;
 mod route;
 mod rtc;
 mod server;
+mod tray;
 mod ui;
+#[cfg(target_os = "linux")]
+mod wayland;
 
 use protocol::{APP_ID, TITLE};
 use std::path::PathBuf;

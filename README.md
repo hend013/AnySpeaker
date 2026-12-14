@@ -1,59 +1,131 @@
 <p align="center">
-  <img src="assets/anyspeaker.png" width="112" height="112" alt="">
+  <img src="assets/anyspeaker.png" width="72" height="72" alt="">
 </p>
 
-# AnySpeaker
+<h1 align="center">AnySpeaker</h1>
 
-Play your computer’s audio over local Wi-Fi on any device with speakers, a web browser and a way to scan QR codes. No extra app or account needed.
+<p align="center">
+  <strong>My monitor doesn’t have speakers. My&nbsp;phone&nbsp;does.</strong><br>
+  Play your computer’s audio through your phone over Wi-Fi.<br>
+  Scan the QR code and tap <strong>Play</strong>. No phone app or account needed.
+</p>
+
+<p align="center">
+  <strong><a href="#download-anyspeaker">Download for Windows, Mac or Linux</a></strong>
+</p>
+
+<p align="center">
+  <a href="docs/screenshots/linux.png"><img src="docs/screenshots/linux.png" width="440" align="middle" alt="AnySpeaker on Linux streaming stereo audio, with a live spectrum and a Stop button"></a>
+  <a href="docs/screenshots/player.png"><img src="docs/screenshots/player.png" width="240" align="middle" alt="Mobile browser player showing the same audio spectrum, four playback presets, speaker EQ and a Settings gear"></a>
+  <br>
+  <sub>Audio streaming from the Linux desktop app to the mobile browser player.</sub>
+</p>
+
+I’ve never been smart enough to buy a monitor with speakers, nor do I want to spend the money on a comfortable headset or a set of speakers.
+
+So instead, I made this.
+
+Leave the video playing on your computer and sit your phone under the monitor. Even that old tablet in the drawer can do the job if it’s got speakers, a browser and a way to scan a QR code.
 
 ## Download AnySpeaker
 
-Install AnySpeaker only on the **computer** playing the audio.
+AnySpeaker is free and open source. You only need to install it on the **computer playing the audio**.
 
-| Download | Install and start |
+| Download | How to get it running |
 | --- | --- |
-| **[Windows x64 · Setup](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-windows-x64-setup.exe)** | Open the installer. Choose **Install**, then **Finish** to open AnySpeaker. Find it again in **Start**. |
-| **[Mac · Apple silicon and Intel](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-macos-universal.dmg)** | Open the disk image, drag **AnySpeaker** into **Applications** and open it there. Requires macOS 14.6 or later. |
-| **[Linux x64 · Archive](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.tar.gz)** | Extract the folder and run **install.sh** to install and open AnySpeaker. In a terminal, use `bash install.sh` without sudo. Find it again in **Applications**. |
+| **[Windows](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-windows-x64-setup.exe)**<br>10 or 11 · x64 | Open the installer, select **Install**, then **Finish**. You’ll find AnySpeaker in **Start**. |
+| **[Mac](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-macos-universal.dmg)**<br>macOS 14.6+ | Open the disk image, drag **AnySpeaker** into **Applications** and open it from there. The same download works on Apple silicon and Intel. |
+| **[Linux](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.tar.gz)**<br>x64 | Extract the archive and run `bash install.sh` in that folder without sudo. To try it without installing, run `./anyspeaker`. |
 
-[All releases and checksums](https://github.com/hend013/AnySpeaker/releases) · [Uninstall](#uninstall) · [Build from source](docs/PACKAGING.md#build-from-source) · [Support AnySpeaker](#support-anyspeaker)
+**A heads-up for Windows and Mac users**<br>
+The Windows installer is unsigned. The Mac app is locally signed and hasn’t been notarised by Apple. Your computer may warn you or block the app. Playback on both platforms still needs testing on real hardware.
 
-Windows builds are unsigned. The Mac app is locally signed and hasn't been notarized by Apple. Your system may warn or block installation. Audio playback on Windows and Mac still needs testing on real devices.
+[Releases and checksums](https://github.com/hend013/AnySpeaker/releases) · [Requirements](docs/PACKAGING.md#requirements) · [Build from source](docs/PACKAGING.md#build-from-source) · [Uninstall](#uninstall)
 
 ## Quick start
 
-1. Connect both devices to the same trusted network.
-2. Open **AnySpeaker** on your computer. On the other device, scan the QR code and open the link in a web browser.
-3. Select **Play**. On Mac, grant local network and system audio permissions when prompted.
-4. Select **Stop** on either device when you’re done. Linux restores your previous audio output. Windows and Mac keep playing through the computer speakers throughout.
+Connect your phone and computer to the **same trusted Wi-Fi network**. If your computer’s plugged into the same network via Ethernet, that’s fine too. Avoid public Wi-Fi and guest networks.
 
-Each launch creates a private link for one listener. Close the app to expire the link. Keep the QR code and link private. The pairing page and Adaptive audio use unencrypted HTTP and WebSocket.
+1. **Open AnySpeaker** on your computer and put on a song or video. On a Mac, allow local network and system audio access when prompted.
+2. **Scan the QR code** with your phone and open the link in your browser. You may see **Not Secure** beside the address because the player uses HTTP.
+3. **Tap Play** and keep that page in the foreground while you listen.
 
-## Uninstall
+Select **Stop** on either device when you’re done. On Linux, the sound switches to your phone and back again when you stop. On Windows and Mac, you’ll hear it on both devices while you’re streaming.
 
-Quit AnySpeaker first. If you added firewall rules, use the [firewall guide](docs/FIREWALL.md) to undo them before removing the app.
-
-- **Windows** — Open **Settings → Apps**, find **AnySpeaker** and choose **Uninstall**.
-- **Mac** — Move **AnySpeaker** from **Applications** to the Trash. Eject the disk image.
-- **Linux** — Open **Uninstall AnySpeaker** in the applications menu and confirm. You can also run `~/.local/bin/anyspeaker-uninstall`. For portable use, run `./anyspeaker` directly after extraction and delete that folder to remove it.
-
-Saved [diagnostics](docs/GUIDE.md#optional-diagnostic-reports) stay on your computer. To update, quit AnySpeaker and install the new download over the existing copy.
+**Keep the QR code and link to yourself.** The player page, controls and Adaptive audio are unencrypted. Anyone on your network with the link could hear your computer’s audio, including notifications. Only one device can listen at a time. The link stops working when you close the desktop app.
 
 ## Playback
 
-Start with **WebRTC** for low-delay stereo. If the player opens but playback stalls, try **Adaptive**. It can carry audio over the same TCP connection as the player.
+Start with **Auto**. To try another preset, tap **Stop** on your phone, pick a preset and tap **Play** again.
 
-- For video, try **Adaptive → Video sync** to keep voices aligned with the picture.
-- For music, choose Opus, FLAC or uncompressed PCM. The [playback guide](docs/GUIDE.md#choosing-playback-settings) explains the bandwidth and latency tradeoffs.
-- If the page won’t open, see [firewall setup](docs/FIREWALL.md). Pairing and Adaptive use TCP 8090. WebRTC also uses UDP 8090.
+| What’s happening | What I’d try |
+| --- | --- |
+| Voices are out of sync | Choose **Video** to keep the sound close to the picture. |
+| I want lossless sound | Choose **Music** on a strong Wi-Fi connection. |
+| Audio keeps cutting out | Try **Smooth**. It adds a little delay to help with dropouts. |
+| Dialogue is hard to hear | Turn on **Speaker EQ · Clear vocals**. |
+
+For more control, tap the gear at the top right and open **Advanced playback**. The [playback guide](docs/GUIDE.md#choosing-playback-settings) explains how the presets choose a connection, audio format and buffer.
+
+## Need a hand?
+
+<details>
+<summary><strong>Why is Safari or Chrome warning me about the connection?</strong></summary>
+
+**“Not Secure” beside the address** is expected when you open AnySpeaker’s HTTP link. Your computer sends the player page directly to your phone. WebRTC encrypts the audio stream, but the page that sets it up still uses HTTP.
+
+**If you see a certificate error or “This Connection Is Not Private”, don’t bypass it.** Close the tab and scan the current QR code on your own computer. AnySpeaker’s link starts with `http://` and uses port `8090`. If the warning persists, leave the page closed. AnySpeaker won’t ask you to sign in or install a certificate.
+
+</details>
+
+<details>
+<summary><strong>I scanned the QR code but the page won’t open.</strong></summary>
+
+Scan the code in the current window. You get a new link each time you open AnySpeaker. If you’re on guest Wi-Fi, the network may prevent the devices from talking to each other.
+
+The [connection guide](docs/FIREWALL.md) covers firewall settings. The pairing page and Adaptive audio use HTTP and WebSocket over TCP 8090. WebRTC also uses UDP 8090.
+
+On Linux, run `~/.local/bin/anyspeaker-firewall 192.168.1.42` with your phone’s IP address to preview [nftables, iptables, UFW or firewalld rules](docs/FIREWALL.md#linux). The preview makes no changes.
+
+</details>
+
+<details>
+<summary><strong>The page opens but I can’t hear anything.</strong></summary>
+
+Tap **Test speaker**. If you can’t hear the tone, check your phone’s volume and audio output. If you can, check that something’s playing on your computer. On Linux, make sure the app playing the audio is using **AnySpeaker** in the sound mixer.
+
+If there’s still no sound, tap **Stop**, choose **Adaptive** and tap **Play**.
+
+</details>
+
+<details>
+<summary><strong>The audio keeps dropping out.</strong></summary>
+
+Keep the player in the foreground and open **Settings → Playback diagnostics**. The [troubleshooting guide](docs/GUIDE.md#if-it-stutters) explains what to look for. Diagnostics stay on your phone unless you choose to send them to your computer. Once a report arrives, open **Settings → Open diagnostics folder** on the computer.
+
+</details>
+
+## Uninstall
+
+Just updating? In the Linux GTK app, open the **Settings** gear and select **Check for updates**. You can also quit AnySpeaker and install the new download over the existing copy.
+
+To remove AnySpeaker, undo any [firewall rules](docs/FIREWALL.md) you added. Quit the app first if you’re removing it from outside AnySpeaker.
+
+- **Windows** — Go to **Settings → Apps**, find **AnySpeaker** and choose **Uninstall**.
+- **Mac** — Move **AnySpeaker** from **Applications** to the Trash and eject the disk image.
+- **Linux** — Choose **Settings → Uninstall AnySpeaker** in the GTK app or open **Uninstall AnySpeaker** in the applications menu. You can also run `~/.local/bin/anyspeaker-uninstall`. For a portable copy you ran without installing, delete the extracted folder.
+
+Any [saved diagnostics](docs/GUIDE.md#optional-diagnostic-reports) stay on your computer.
 
 ## Contributing
 
-See the [contributing guide](docs/CONTRIBUTING.md) for the project layout, local checks and what to include in a bug report. The [protocol reference](docs/PROTOCOL.md) explains how the computer streams audio to the browser. Leave QR codes, private links and raw diagnostics out of issues and screenshots.
+If something’s broken, [open an issue](https://github.com/hend013/AnySpeaker/issues/new/choose) and let me know what you were doing, which devices you used and what happened. Please leave out QR codes, private links and raw diagnostics.
+
+The [contributing guide](docs/CONTRIBUTING.md) covers the code and tests. The [protocol reference](docs/PROTOCOL.md) explains how the audio gets from your computer to your browser.
 
 ## Support AnySpeaker
 
-If AnySpeaker is useful to you, you can support development on [Ko-fi](https://ko-fi.com/hendo13) or [Buy Me a Coffee](https://buymeacoffee.com/hendo13).
+If I’ve saved you buying a set of speakers as well, you can shout me a coffee on [Ko-fi](https://ko-fi.com/hendo13) or [Buy Me a Coffee](https://buymeacoffee.com/hendo13).
 
 ## License
 

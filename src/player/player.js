@@ -1,5 +1,17 @@
-const btn = document.querySelector('button');
-const info = document.querySelector('p');
+const btn = document.querySelector('#toggle');
+const info = document.querySelector('#status');
+const settings = document.querySelector('#settings');
+const options = document.querySelector('#options');
+settings.onclick = () => {
+  if (options.showModal) options.showModal();
+  else options.setAttribute('open', '');
+  options.scrollTop = 0;
+};
+document.querySelector('#done').onclick = () => {
+  if (options.close) options.close();
+  else options.removeAttribute('open');
+  settings.focus();
+};
 const transport = document.querySelector('#transport');
 const audio = document.querySelector('audio');
 let ws, pc, ctx, timer, player;
@@ -14,6 +26,8 @@ const normalGuidance = guidance.textContent;
 function setAction(label) {
   btn.textContent = label;
   btn.classList.toggle('stop', label === 'Stop');
+  transport.disabled = presets.disabled = label !== 'Play';
+  showPreset()
 }
 let warningShown = false;
 
@@ -28,7 +42,6 @@ let beat, probe, reconnect, disconnectTimer, attempts = 0, bytes = 0;
 
 function scheduleResume(message, delay) {
   info.textContent = message;
-  transport.disabled = true;
   setAction('Cancel');
   reconnect = setTimeout(() => {
     reconnect = null;
@@ -51,6 +64,43 @@ const codec = document.querySelector('#codec');
 const opus = document.querySelector('#opus');
 const rtcNote = document.querySelector('#rtcNote'), rtcGuidance = rtcNote.textContent;
 const eq = document.querySelector('#eq'), musicNote = document.querySelector('#musicNote');
+const presets = document.querySelector('#presets');
+const presetHint = document.querySelector('#presetHint');
+const modes = [
+  {id:'auto', connection:'rtc', codec:'music', buffer:'48',
+   hint:'Low delay for everyday listening. Switches automatically if the connection fails.'},
+  {id:'video', connection:'adaptive', codec:'music', buffer:'48',
+   hint:'Keeps speech in sync with the picture. Late audio may skip.'},
+  {id:'music', connection:'adaptive', codec:'flac', buffer:'125',
+   hint:'Lossless stereo for music. Works best on a strong Wi-Fi connection.'},
+  {id:'smooth', connection:'adaptive', codec:'music', buffer:'190',
+   hint:'Fewer dropouts on uneven Wi-Fi, with a little more delay.'}
+];
+
+function showPreset() {
+  let description = 'Custom playback. Adjust it in Settings or choose a preset above.';
+  for (const mode of modes) {
+    const matches = transport.value === mode.connection &&
+        (adaptive() ? codec.value === mode.codec && buffer.value === mode.buffer :
+                      opus.value === 'rtc256');
+    document.querySelector('#' + mode.id).checked = matches;
+    if (matches) description = mode.hint;
+  }
+  presetHint.textContent = presets.disabled ? 'Stop playback to change presets.' : description;
+}
+
+for (const mode of modes) {
+  const radio = document.querySelector('#' + mode.id);
+  radio.disabled = mode.connection === 'rtc' && typeof RTCPeerConnection !== 'function';
+  radio.onchange = () => {
+    if (presets.disabled || radio.disabled || !radio.checked) return;
+    transport.value = mode.connection;
+    codec.value = mode.codec;
+    buffer.value = mode.buffer;
+    opus.value = 'rtc256';
+    transport.onchange()
+  };
+}
 eq.checked = false;
 eq.onchange = () => {
   if (ws || reconnect) stop('Speaker EQ changed. Select Play to restart.')
@@ -67,13 +117,16 @@ transport.onchange = () => {
   rtcNote.hidden = adaptive();
   opus.parentElement.hidden = opus.disabled = adaptive();
   videoNote();
+  showPreset()
 };
 codec.onchange = opus.onchange = () => {
   musicNote.hidden = true;
+  showPreset();
   if (ws || reconnect) stop('Audio changed. Select Play to restart.')
 };
 buffer.onchange = () => {
   videoNote();
+  showPreset();
   if (ws || reconnect) stop('Buffer changed. Select Play to restart.')
 };
 if (typeof RTCPeerConnection !== 'function') transport.value = 'adaptive';
@@ -81,11 +134,13 @@ transport.onchange();
 
 const share = document.querySelector('#share'),
       shareStatus = document.querySelector('#shareStatus');
-const summary = document.querySelector('summary');
+const summary = document.querySelector('#diagnostics');
 let optedIn = false, sharing = null;
 share.checked = false;
 
 function sharingStatus() {
+  settings.classList.toggle('sharing', optedIn);
+  settings.setAttribute('aria-label', optedIn ? 'Settings, diagnostics sharing enabled' : 'Settings');
   summary.textContent = sharing ? 'Playback diagnostics · Sharing' : 'Playback diagnostics';
   shareStatus.textContent = !optedIn ? 'Off · Diagnostics stay on this device' :
       sharing                        ? 'On · Waiting for the first report' :
@@ -226,8 +281,7 @@ function stop(msg = 'Stopped') {
   audio.srcObject = null;
   audio.controls = false;
   setAction('Play');
-  info.textContent = msg;
-  transport.disabled = false
+  info.textContent = msg
 }
 
 function selectAdaptive() {
@@ -262,8 +316,7 @@ function play(resuming) {
   }
   report.textContent = 'Measuring…';
   stats.dataset.stream = '';
-  transport.disabled = true;
-  setAction('Stop');
+  setAction('Cancel');
   info.textContent = 'Connecting…';
   let health, socket, lastSync = -Infinity;
   function watchPeer(peer) {
@@ -341,6 +394,7 @@ function play(resuming) {
         } catch {
           if (ws !== socket || socket.readyState !== 1) return;
           codec.value = 'ima';
+          showPreset();
           musicNote.hidden = false;
         }
       }

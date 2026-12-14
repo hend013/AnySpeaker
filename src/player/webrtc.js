@@ -227,6 +227,7 @@ function monitorRTC(peer) {
   peer.onconnectionstatechange = () => {
     if (peer !== pc) return;
     if (peer.connectionState === 'connected') {
+      setAction('Stop');
       clearTimeout(disconnectTimer);
       clearTimeout(timer);
       health.progressAt = performance.now();

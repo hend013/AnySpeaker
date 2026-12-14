@@ -15,6 +15,7 @@ icons="$XDG_DATA_HOME/icons/hicolor"
 bin="$HOME/.local/bin/anyspeaker"
 mkdir -p "$temp/tools" "$bundle/support/assets" "$XDG_STATE_HOME/iphone-live" "$apps"
 cp install.sh uninstall.sh "$bundle/"
+cp packaging/linux/firewall-linux.sh "$bundle/support/"
 cp assets/anyspeaker.png "$bundle/support/assets/"
 cp -r packaging/linux/gnome "$bundle/support/"
 echo 'retain me' > "$XDG_STATE_HOME/iphone-live/report"
@@ -67,6 +68,8 @@ wait_for_start() {
 wait_for_start GTK
 cmp "$bin" "$bundle/support/anyspeaker-gtk"
 cmp "$bin-uninstall" uninstall.sh
+cmp "$bin-firewall" packaging/linux/firewall-linux.sh
+"$bin-firewall" --help | grep -q -- --install
 cmp "$extension/extension.js" packaging/linux/gnome/extension.js
 grep -Fqx "Exec=\"$bin\"" "$apps/anyspeaker.desktop"
 grep -Fqx "Exec=\"$bin-uninstall\"" "$apps/anyspeaker-uninstall.desktop"
@@ -83,7 +86,7 @@ grep -q '^--question$' "$LOG"
 # Menu uninstall still works after the extracted folder has moved.
 mv "$bundle" "$temp/moved"
 ANSWER=yes "$bin-uninstall" </dev/null
-[[ ! -e $bin && ! -e $bin-uninstall && ! -d $extension ]]
+[[ ! -e $bin && ! -e $bin-uninstall && ! -e $bin-firewall && ! -d $extension ]]
 [[ ! -e $apps/anyspeaker.desktop && ! -e $apps/anyspeaker-uninstall.desktop ]]
 [[ ! -e $icons/16x16/apps/anyspeaker.png && ! -e $icons/512x512/apps/anyspeaker.png ]]
 [[ $(grep -c '^gjs$' "$LOG") == 2 ]]
@@ -91,18 +94,45 @@ grep -q 'retain me' "$XDG_STATE_HOME/anyspeaker/report"
 grep -q 'custom shortcut' "$apps/iphone-live.desktop"
 grep -q 'unrelated' "$apps/other.desktop"
 
-# Missing GTK features should still produce a working shortcut and an uninstall.
+# Portable installs use the same GNOME button, launcher and uninstaller.
 bundle="$temp/moved"
 MISSING_PLUGIN=webrtcbin "$bundle/install.sh"
 wait_for_start portable
 cmp "$bin" "$bundle/anyspeaker"
-[[ ! -e $extension && -e $icons/512x512/apps/anyspeaker.png ]]
+cmp "$bin-firewall" packaging/linux/firewall-linux.sh
+cmp "$extension/extension.js" packaging/linux/gnome/extension.js
+cmp "$extension/anyspeaker.png" assets/anyspeaker.png
+[[ -e $icons/512x512/apps/anyspeaker.png ]]
 echo 'custom launcher' > "$apps/anyspeaker.desktop"
+echo 'custom helper' > "$bin-firewall"
 ln -sf "$apps/other.desktop" "$icons/512x512/apps/anyspeaker.png"
 "$bundle/uninstall.sh" --yes
 "$bundle/uninstall.sh" --yes
-[[ ! -e $bin && -L $icons/512x512/apps/anyspeaker.png ]]
+[[ ! -e $bin && ! -e $extension && -L $icons/512x512/apps/anyspeaker.png ]]
+grep -q 'custom helper' "$bin-firewall"
 grep -q 'custom launcher' "$apps/anyspeaker.desktop"
+grep -q 'unrelated' "$apps/other.desktop"
+
+# The GTK wizard hands over only after the process has released its binary.
+# Exercise a restart, a broken update and a confirmed uninstall in this home.
+maintenance=$(cat src/maintenance.sh)
+package=AnySpeaker-10.0.0-linux-x64
+stage=$(mktemp -d "$temp/anyspeaker-update-XXXXXX")
+cp -r "$bundle" "$stage/$package"
+bash -c "$maintenance" anyspeaker install "$stage" "$package"
+[[ ! -e $stage && $(grep -c '^started GTK$' "$LOG") == 2 ]]
+cmp "$bin" "$bundle/support/anyspeaker-gtk"
+stage=$(mktemp -d "$temp/anyspeaker-update-XXXXXX")
+if bash -c "$maintenance" anyspeaker install "$stage" "$package"; then exit 1; fi
+[[ ! -e $stage && -x $bin ]]
+grep -q '^--error$' "$LOG"
+echo 'modified' >> "$bin-uninstall"
+if bash -c "$maintenance" anyspeaker uninstall; then exit 1; fi
+[[ -x $bin ]]
+"$bundle/install.sh" --no-start
+bash -c "$maintenance" anyspeaker uninstall
+[[ ! -e $bin && ! -e $bin-uninstall && ! -e $extension ]]
+grep -q 'retain me' "$XDG_STATE_HOME/anyspeaker/report"
 grep -q 'unrelated' "$apps/other.desktop"
 
 # A source-tree installation still targets GTK and does not open the app.
@@ -112,19 +142,22 @@ mv "$bundle/support" "$bundle/source"
 mkdir -p "$bundle/target/release" "$bundle/packaging/linux"
 mv "$bundle/source/anyspeaker-gtk" "$bundle/target/release/anyspeaker"
 mv "$bundle/source/gnome" "$bundle/packaging/linux/"
+mv "$bundle/source/firewall-linux.sh" "$bundle/packaging/linux/"
 mv "$bundle/source/assets" "$bundle/"
 "$bundle/install.sh"
 cmp "$HOME/.local/bin/anyspeaker" "$bundle/target/release/anyspeaker"
+cmp "$HOME/.local/bin/anyspeaker-firewall" packaging/linux/firewall-linux.sh
 extension="$HOME/.local/share/gnome-shell/extensions/anyspeaker@anyspeaker.local"
 [[ ! -e $extension ]]
 XDG_CURRENT_DESKTOP=GNOME "$bundle/install.sh"
 cmp "$extension/extension.js" packaging/linux/gnome/extension.js
 cmp "$extension/metadata.json" packaging/linux/gnome/metadata.json
 cmp "$extension/anyspeaker.png" assets/anyspeaker.png
-[[ $(grep -c '^started' "$LOG") == 2 ]]
+[[ $(grep -c '^started' "$LOG") == 3 ]]
 printf 'n\n' | "$bundle/uninstall.sh"
 [[ -x $HOME/.local/bin/anyspeaker ]]
 printf 'yes\n' | "$bundle/uninstall.sh"
 [[ ! -e $HOME/.local/bin/anyspeaker && ! -e $HOME/.local/share/applications/anyspeaker.desktop ]]
+[[ ! -e $HOME/.local/bin/anyspeaker-firewall ]]
 [[ ! -e $extension ]]
 echo 'Linux installer, automatic start, upgrades, fallback and uninstall passed.'

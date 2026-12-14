@@ -17,15 +17,16 @@ fail() {
 # The download includes two ready-to-run builds. A source checkout only
 # installs the GTK binary built by the developer and never starts it.
 support=.
-gnome=packaging/linux/gnome
+linux=packaging/linux
 gtk=target/release/anyspeaker
 start=false
 if [[ -d support ]]; then
     support=support
-    gnome=support/gnome
+    linux=support
     gtk=support/anyspeaker-gtk
     start=true
 fi
+gnome=$linux/gnome
 case "$*" in
     '') ;;
     --no-start) start=false ;;
@@ -34,6 +35,7 @@ case "$*" in
 esac
 (( EUID != 0 )) || fail "Run the installer as your desktop user without sudo."
 [[ -f uninstall.sh ]] || fail "Keep uninstall.sh next to install.sh."
+[[ -f "$linux/firewall-linux.sh" ]] || fail "Keep the firewall helper in $linux/."
 if [[ $support != . ]]; then
     [[ -x ./anyspeaker && -f "$support/assets/anyspeaker.png" &&
        -f "$gnome/extension.js" && -f "$gnome/metadata.json" ]] ||
@@ -140,6 +142,7 @@ for size in "${sizes[@]}"; do
 done
 put 755 "$binary" "$bin"
 put 755 uninstall.sh "$bin-uninstall"
+put 755 "$linux/firewall-linux.sh" "$bin-firewall"
 put 644 "$stage/launcher" "$launcher"
 put 644 "$stage/uninstaller" "$apps/anyspeaker-uninstall.desktop"
 
@@ -190,12 +193,14 @@ fi
 if command -v update-desktop-database >/dev/null; then
     update-desktop-database "$apps" || echo "Launcher cache refresh skipped"
 fi
-if [[ $binary == "$gtk" && ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* &&
+if [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* &&
       ! -L "$data/gnome-shell/extensions/anyspeaker@anyspeaker.local" ]]; then
     uuid=anyspeaker@anyspeaker.local
     extension="$data/gnome-shell/extensions/$uuid"
     first_install=false
+    updated=false
     [[ -e "$extension/metadata.json" ]] || first_install=true
+    cmp -s "$gnome/extension.js" "$extension/extension.js" || updated=true
     put 644 "$gnome/extension.js" "$extension/extension.js"
     put 644 "$gnome/metadata.json" "$extension/metadata.json"
     put 644 "$support/assets/anyspeaker.png" "$extension/anyspeaker.png"
@@ -237,11 +242,14 @@ if [[ $binary == "$gtk" && ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* &&
         else
             echo 'After signing back in, enable AnySpeaker in GNOME Extensions for the top bar button.'
         fi
+    elif [[ "$updated" == true ]]; then
+        echo 'Sign out and back in once to load the updated AnySpeaker top bar button.'
     fi
 fi
 sort -u "$stage/installed" > "$stage/receipt"
 mv -T -- "$stage/receipt" "$receipt"
 echo 'Installed. Find AnySpeaker or Uninstall AnySpeaker in your applications menu.'
+echo 'If pairing is blocked, preview firewall rules with ~/.local/bin/anyspeaker-firewall PHONE_IPV4.'
 if [[ $start == true && -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
     (cd -- "$HOME" && exec nohup "$bin") </dev/null >/dev/null 2>&1 &
 fi

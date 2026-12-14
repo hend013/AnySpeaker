@@ -1,20 +1,20 @@
 use super::*;
-use crate::{brand, run, serve, ui};
+use crate::{brand, indicator, run, serve, ui};
 use glib::translate::IntoGlib;
 use gtk::prelude::*;
 use soup::prelude::ServerExt;
 use soup::prelude::{SessionExt, SessionExtManual};
 use std::net::Ipv4Addr;
 
-fn find_stop_button(widget: &gtk::Widget) -> Option<gtk::Button> {
-    if widget.widget_name() == "stop-stream" {
+fn find_button(widget: &gtk::Widget, name: &str) -> Option<gtk::Button> {
+    if widget.widget_name() == name {
         return widget.clone().downcast().ok();
     }
     widget
         .downcast_ref::<gtk::Container>()?
         .children()
         .iter()
-        .find_map(find_stop_button)
+        .find_map(|child| find_button(child, name))
 }
 
 async fn until(mut done: impl FnMut() -> bool) {
@@ -26,6 +26,21 @@ async fn until(mut done: impl FnMut() -> bool) {
         );
         glib::timeout_future(Duration::from_millis(10)).await;
     }
+}
+
+async fn activate_indicator(bus: &gio::DBusConnection) {
+    bus.call_future(
+        Some(indicator::NAME),
+        indicator::PATH,
+        indicator::ITEM,
+        "Activate",
+        Some(&(0i32, 0i32).to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        2000,
+    )
+    .await
+    .unwrap();
 }
 
 async fn indicator_visible(bus: &gio::DBusConnection) -> bool {
@@ -69,7 +84,7 @@ fn desktop_session() {
     let origin = "http://127.0.0.1";
     let priority = ui::wifi_priority_option();
     assert!(priority.is_active());
-    // Build the actual GTK controls without showing a window on the desktop.
+    // Use a placeholder image and a loopback URL for the window activation checks.
     let window = ui::build(
         origin,
         &brand::icon(32).unwrap(),
@@ -78,10 +93,17 @@ fn desktop_session() {
         state.clone(),
     )
     .unwrap();
-    let stop_button = find_stop_button(window.upcast_ref()).unwrap();
+    let stop_button = find_button(window.upcast_ref(), "stop-stream").unwrap();
+    let menu = native.ancestor(gtk::Popover::static_type()).unwrap();
+    assert_eq!(menu.widget_name(), "settings-menu");
+    let logs = find_button(&menu, "open-diagnostics").unwrap();
+    assert!(!logs.is_sensitive());
+    assert!(priority.ancestor(gtk::Popover::static_type()).is_none());
     assert_eq!(window.title().as_deref(), Some("AnySpeaker"));
     assert_eq!(stop_button.label().as_deref(), Some("Stop"));
-    assert!(!stop_button.is_sensitive());
+    window.show_all();
+    assert!(!stop_button.get_visible());
+    window.hide();
     let server = serve(
         origin,
         std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, protocol::PORT),
@@ -147,6 +169,14 @@ fn desktop_session() {
             |_, _| {},
         );
         assert!(!indicator_visible(&bus).await);
+        let icon = ui::indicator(&window).unwrap();
+        until(|| registered.try_recv().is_ok_and(|name| name == indicator::NAME)).await;
+        assert!(indicator_visible(&bus).await);
+        assert!(!window.is_visible());
+        activate_indicator(&bus).await;
+        assert!(window.is_visible());
+        window.hide();
+        assert_eq!(state.borrow().status(), "idle");
         let modes = ["eq:video:music", "pcm", "pcm24", "pcm24", "flac", "flac", "video:ima", "ima"];
         for (index, mode) in modes.iter().enumerate() {
             // Exercise the app's launch default before testing both capture paths.
@@ -216,15 +246,12 @@ fn desktop_session() {
                 state.borrow().active.as_ref().unwrap().native,
                 native.is_active()
             );
-            until(|| {
-                registered
-                    .try_recv()
-                    .is_ok_and(|name| name == indicator::NAME)
-            })
-            .await;
+            assert!(registered.try_recv().is_err());
             assert!(indicator_visible(&bus).await);
             assert!(!state.borrow().stopped_by_pc);
-            until(|| stop_button.is_sensitive()).await;
+            until(|| stop_button.get_visible()).await;
+            assert!(stop_button.is_sensitive());
+            assert!(!native.is_sensitive());
             if index == 0 {
                 ages.sort_unstable();
                 assert!(ages[ages.len()/2] < u32::MAX);
@@ -247,7 +274,8 @@ fn desktop_session() {
                     .child_get::<std::collections::HashMap<String, glib::Variant>>(0);
                 assert_eq!(properties["Status"].str(), Some("Active"));
                 assert_eq!(properties["Id"].str(), Some("anyspeaker"));
-                assert_eq!(properties["Title"].str(), Some("AnySpeaker · Streaming"));
+                assert_eq!(properties["Title"].str(), Some("AnySpeaker"));
+                assert_eq!(properties["ToolTip"].child_get::<String>(3), "Show AnySpeaker");
                 assert_eq!(properties["IconName"].str(), Some("anyspeaker"));
                 assert_eq!(properties["IconPixmap"].n_children(), 1);
                 assert_eq!(properties["ItemIsMenu"].get(), Some(false));
@@ -272,6 +300,7 @@ fn desktop_session() {
                 socket.send_text(&report);
                 socket.send_text(&report); // immediate duplicate should be rate limited
                 until(|| rx_for_player.try_iter().any(|(_, b)| b == b"diag:saved")).await;
+                until(|| logs.is_sensitive()).await;
                 let line = std::fs::read_to_string(&log).unwrap();
                 let record: serde_json::Value = serde_json::from_str(&line).unwrap();
                 assert_eq!(record["codec"], "music");
@@ -291,18 +320,15 @@ fn desktop_session() {
                 socket.send_text("ping:321");
                 until(|| rx_for_player.try_iter().any(|(_, b)| b == b"pong:321")).await;
                 assert!(state.borrow().active.as_ref().unwrap().sharing.is_none());
-                bus.call_future(
-                    Some(indicator::NAME),
-                    indicator::PATH,
-                    indicator::ITEM,
-                    "Activate",
-                    Some(&(0i32, 0i32).to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    2000,
-                )
-                .await
-                .unwrap();
+                activate_indicator(&bus).await;
+                assert!(window.is_visible());
+                window.hide();
+                let _ = poll(&state);
+                assert!(!state.borrow().stopped_by_pc);
+                assert!(state.borrow().active.as_ref().unwrap().sender.is_some());
+                socket.send_text("ping:456");
+                until(|| rx_for_player.try_iter().any(|(_, b)| b == b"pong:456")).await;
+                stop_button.emit_clicked();
                 until(|| {
                     let _ = poll(&state);
                     rx_for_player.try_iter().any(|(_, b)| b == b"stopped")
@@ -405,8 +431,10 @@ fn desktop_session() {
                 state.borrow().active.is_none()
             })
             .await;
-            assert!(!indicator_visible(&bus).await);
-            until(|| !stop_button.is_sensitive()).await;
+            assert!(indicator_visible(&bus).await);
+            // Stop disappears before the route is ready for capture changes.
+            until(|| native.is_sensitive()).await;
+            assert!(!stop_button.get_visible());
             if index == 0 || index == 4 {
                 // A phone that missed the stop message must not restart audio.
                 let retry = connect().await.unwrap();
@@ -434,6 +462,8 @@ fn desktop_session() {
                 .unwrap()
                 .contains("anyspeaker_"));
         }
+        drop(icon);
+        assert!(!indicator_visible(&bus).await);
         gio::bus_unown_name(owner);
         bus.unregister_object(object).unwrap();
     });

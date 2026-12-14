@@ -10,7 +10,10 @@
 /* style.css */
 </style>
 <main>
-<header><h1>AnySpeaker</h1><small>48 kHz · Stereo</small></header>
+<header><h1>AnySpeaker</h1><small>48 kHz · Stereo</small>
+<button id="settings" aria-label="Settings" aria-haspopup="dialog" aria-controls="options">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.6 2.6 2 .9L19 4l2 3.5-2 1.9.3 2.6 2.7 1-1 4-2.8-.2-1.6 1.8.5 2.4-3.8 1-1.3-2.3L10 20l-1.7 2-3.4-2 1.1-2.6-1.3-1.8-2.7.1-.5-4 2.6-.8.6-2.2L3 6.6 6 4l2 1.4 1.5-.9Z"/><circle cx="12" cy="12" r="3.3"/></svg>
+</button></header>
 <canvas id="spectrum" width="800" height="300" aria-label="Live audio spectrum"></canvas>
 <p id="status" role="status">Ready to play</p>
 <div id="stats">{{output_hint}}</div>
@@ -18,16 +21,46 @@
 <button id="resumeAudio" hidden>Resume audio</button>
 <small id="guidance" role="status">Keep this page in the foreground while playing.</small>
 <section>
-<label>Transport <select id="transport"><option value="adaptive">Adaptive</option><option value="rtc" selected>WebRTC · Opus</option></select></label>
-<label>Audio <select id="codec">
-<option value="music" selected>Music · Opus 192 kbps</option>
+<fieldset id="presets" aria-describedby="presetHint">
+<legend>Playback preset</legend>
+<div class="choices">
+<label><input type="radio" name="preset" id="auto" checked><span>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8M21 10v4"/></svg>Auto</span></label>
+<label><input type="radio" name="preset" id="video"><span>
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3Z" fill="currentColor"/></svg>Video</span></label>
+<label><input type="radio" name="preset" id="music"><span>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-3v12M9 10l11-3"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/></svg>Music</span></label>
+<label><input type="radio" name="preset" id="smooth"><span>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8 16a6 6 0 0 1 8 0M12 20h.01"/></svg>Smooth</span></label>
+</div>
+</fieldset>
+<small id="presetHint" role="status"></small>
+<small id="musicNote" role="status" hidden>Opus decoder unavailable. Using Compressed stereo.</small>
+<label class="share" for="eq">Speaker EQ · Clear vocals
+<input id="eq" class="switch" type="checkbox" role="switch" autocomplete="off"></label>
+<button id="test">Test speaker</button>
+</section>
+<dialog id="options" aria-labelledby="settingsTitle">
+<header><h2 id="settingsTitle">Settings</h2><button id="done" autofocus>Done</button></header>
+<details><summary id="diagnostics">Playback diagnostics</summary>
+<label class="share" for="share">Send diagnostics to this PC
+<input id="share" class="switch" type="checkbox" role="switch" autocomplete="off" aria-describedby="shareNote"></label>
+<small id="shareNote">Share audio settings, playback timing, buffering, connection statistics and whether this page was hidden over unencrypted local Wi-Fi. No audio or device IDs. The PC keeps recent reports after you switch this off.</small>
+<small id="shareStatus" role="status">Off · Diagnostics stay on this device</small>
+<div id="report">Select Play to measure streaming.</div>
+<small>RTT measures the network round trip. Video sync estimates delay to Web Audio using half the RTT. Your speaker adds further delay.</small>
+<small><a style="color:inherit" href="opus-LICENSE.txt?v=1" target="_blank" rel="noreferrer">Opus decoder licence</a></small></details>
+<details id="advanced"><summary>Advanced playback</summary>
+<small>Presets set these controls for you. Adjust them here to customise playback.</small>
+<label>Connection <select id="transport"><option value="adaptive">Adaptive</option><option value="rtc" selected>WebRTC · Opus</option></select></label>
+<label>Audio format <select id="codec">
+<option value="music" selected>Opus · 192 kbps</option>
 <option value="ima">Compressed stereo</option>
 <option value="pcm">Original · 16-bit PCM</option>
 <option value="flac">Lossless · 16-bit FLAC</option>
 <option value="pcm24">24-bit PCM</option>
 </select></label>
-<small id="musicNote" role="status" hidden>Music decoder unavailable. Using Compressed stereo.</small>
-<label id="opusRow" hidden>Audio <select id="opus">
+<label id="opusRow" hidden>Audio quality <select id="opus">
 <option value="rtc">Opus · 128 kbps</option>
 <option value="rtc256" selected>Opus · 256 kbps</option>
 <option value="rtc320">Opus · 320 kbps</option>
@@ -39,19 +72,9 @@
 <option value="190">Smooth</option>
 </select></label>
 <small id="videoNote">Video sync skips delayed audio to keep up with the picture. If you hear gaps, try Balanced or Smooth.</small>
-<small id="rtcNote">WebRTC manages buffering. If it can’t connect, the player switches to Adaptive.</small>
-<label class="share" for="eq">Speaker EQ · Clear vocals
-<input id="eq" class="switch" type="checkbox" role="switch" autocomplete="off"></label>
-<button id="test">Test speaker</button>
-</section>
-<details><summary>Playback diagnostics</summary>
-<label class="share" for="share">Send diagnostics to this PC
-<input id="share" class="switch" type="checkbox" role="switch" autocomplete="off" aria-describedby="shareNote"></label>
-<small id="shareNote">Share audio settings, playback timing, buffering, connection statistics and whether this page was hidden over unencrypted local Wi-Fi. No audio or device IDs. The PC keeps recent reports after you switch this off.</small>
-<small id="shareStatus" role="status">Off · Diagnostics stay on this device</small>
-<div id="report">Select Play to measure streaming.</div>
-<small>RTT measures the network round trip. Video sync estimates delay to Web Audio using half the RTT. Your speaker adds further delay.</small>
-<small><a style="color:inherit" href="opus-LICENSE.txt?v=1" target="_blank" rel="noreferrer">Opus decoder licence</a></small></details>
+<small id="rtcNote">WebRTC keeps delay low. Adaptive lets you choose the audio format and buffer.</small>
+</details>
+</dialog>
 </main>
 <script>
 'use strict';

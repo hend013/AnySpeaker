@@ -10,6 +10,15 @@ You can listen on any device with speakers, a web browser and a way to scan QR c
 
 If pairing fails, see [Connecting a device](FIREWALL.md). For dropouts, start with [If it stutters](#if-it-stutters). For video, try the [sync check](sync.html) on your computer.
 
+### Bring the window back
+
+Click the AnySpeaker waveform icon to restore the window and bring it to the front. It stays available while the app is open, even before pairing and after you stop playback. Clicking it leaves the current stream and private link alone.
+
+- **Windows** — Look in the notification area by the clock or open the hidden icons menu.
+- **Mac** — Look in the menu bar.
+- **GNOME** — Run the Linux installer to add the top bar button. Sign out and back in after installing or updating the extension. If the icon is still missing, enable **AnySpeaker** in Extensions.
+- **KDE Plasma** — Open the system tray. If the icon is hidden, expand the tray and set **AnySpeaker** to always show.
+
 ## Windows and macOS
 
 On Windows, open AnySpeaker from Start. On Mac, drag AnySpeaker into Applications, open it and allow local network and system audio access. Choose a mono or stereo output. On Mac, use an output-only device such as the built-in speakers. These builds leave the computer speakers playing.
@@ -24,11 +33,17 @@ The installer chooses the integrated GTK app when its dependencies are available
 
 ### Desktop installation and removal
 
-Find **AnySpeaker** in the applications menu. The GTK app includes GNOME and KDE integration, PipeWire controls and Wi-Fi priority. On GNOME, sign out and back in once after first installing it to load the top bar button.
+Find **AnySpeaker** in the applications menu. Both Linux builds support the [desktop icon](#bring-the-window-back). The GTK app also includes PipeWire controls and Wi-Fi priority.
 
-To update, quit AnySpeaker and run the new installer. Use `bash install.sh --no-start` to keep it closed. The installed app lives at `~/.local/bin/anyspeaker`.
+In the GTK app, open the **Settings** gear at the top right to see the version number and open [hend013/AnySpeaker on GitHub](https://github.com/hend013/AnySpeaker).
 
-To uninstall, quit the app, open **Uninstall AnySpeaker** and confirm. You can also run `~/.local/bin/anyspeaker-uninstall` or `bash uninstall.sh` in the extracted folder. You can delete the download at any time. For installations older than 1.12, run the new installer once to add the uninstaller. It removes the installed app, launchers, icons and GNOME extension while preserving modified files and saved diagnostics. [Firewall exceptions](FIREWALL.md) remain under your control.
+Choose **Check for updates** to contact GitHub. If the project is private, select **Use GitHub CLI** with an account that has access. This requires `gh` and a prior `gh auth login`. Checks are manual. The app sends no pairing links, audio or diagnostics to GitHub.
+
+If there’s a newer release, select **Download update**. You can keep listening while the app verifies the Linux archive against GitHub’s SHA-256 checksum. Choose **Install and restart** to stop playback, restore PC audio and update your account. Scan the new QR code after restart. You can cancel before installation.
+
+For a manual update, quit AnySpeaker and run the new installer. Use `bash install.sh --no-start` to keep it closed. The installed app lives at `~/.local/bin/anyspeaker`.
+
+To uninstall from the GTK app, select **Settings → Uninstall AnySpeaker** and confirm. You can also quit the app and open **Uninstall AnySpeaker** in the applications menu, run `~/.local/bin/anyspeaker-uninstall` or use `bash uninstall.sh` in the extracted folder. For installations older than 1.12, run the new installer once to add the uninstaller. It removes the installed app, launchers, icons and GNOME extension while preserving modified files and saved diagnostics. [Firewall exceptions](FIREWALL.md) remain under your control.
 
 When upgrading, the installer replaces recognised older launchers and carries over the GNOME button setting. It leaves customised legacy files in place. If the new diagnostics folder does not exist, the installer moves the previous folder to `$XDG_STATE_HOME/anyspeaker/`. If both folders exist, it keeps them separate.
 
@@ -36,34 +51,38 @@ When upgrading, the installer replaces recognised older launchers and carries ov
 
 Click **Stop** in the desktop window to end playback and restore your previous PC output. The window stays open and the private link still works. Select **Play** in the browser to resume without scanning the QR code again.
 
-You can also click the AnySpeaker panel icon to stop playback. It appears only while streaming, including when the window is minimised.
-
-- **GNOME** shows the waveform icon and a stop square in the top bar. The installer adds a small per-user GNOME Shell extension on GNOME desktops. If the button is missing after signing back in, check that **AnySpeaker** is enabled in Extensions.
-- **KDE Plasma** shows the waveform icon in the system tray. If it is hidden, open the tray's expanded view and set **AnySpeaker** to always show in the system tray settings. No extension is needed.
-
 Use **−** to minimise the desktop window while audio keeps playing. The desktop pauses its animation until the window is restored. The browser can still display the spectrum. Use **×** in the title bar to stop any active stream and exit the app.
 
 ## Choosing playback settings
 
-On Linux, the GTK app starts with PipeWire’s PulseAudio compatibility layer on every launch. To try direct capture, stop playback, expand **Advanced capture** in the desktop window and tick **Direct PipeWire capture**. Untick it to switch back. Changes apply the next time you select **Play**.
+Choose a preset on your phone before you tap **Play**. To change presets, tap **Stop**, choose another one and tap **Play** again. Presets leave your speaker EQ and diagnostics choices alone.
 
-The player starts with **WebRTC · Opus** at **256 kbps** where supported. If WebRTC is unavailable, it switches to **Adaptive**, which defaults to **Music · Opus 192 kbps** and **Video sync**. Keep the player page in the foreground while listening. Mobile operating systems can slow down browser timers or suspend audio in the background. During Adaptive playback the player shows a warning if two consecutive 100 ms timer callbacks run at least 200 ms late. The warning clears after five seconds without further sustained delays.
+| Preset | When to choose it | Settings |
+| --- | --- | --- |
+| **Auto** | Start here for everyday listening with low delay. | WebRTC · Opus at 256 kbps. If WebRTC is unavailable, the player uses the Video settings. |
+| **Video** | Voices sound out of sync with the picture. Late audio may skip to catch up. | Adaptive · Opus at 192 kbps · Video sync (48 ms) |
+| **Music** | You want lossless stereo and have a strong Wi-Fi signal. | Adaptive · 16-bit FLAC · Balanced (125 ms) |
+| **Smooth** | Audio cuts out and you can accept a little more delay. | Adaptive · Opus at 192 kbps · Smooth (190 ms) |
+
+On Linux, the GTK app starts with PipeWire’s PulseAudio compatibility layer on every launch. To try direct capture, stop playback, open the **Settings** gear at the top right and tick **Direct PipeWire capture** under **Advanced capture**. Untick it to switch back. Changes apply the next time you select **Play**.
+
+Keep the player page in the foreground while listening. Mobile operating systems can slow down browser timers or suspend audio in the background. During Adaptive playback the player shows a warning if two consecutive 100 ms timer callbacks run at least 200 ms late. The warning clears after five seconds without further sustained delays.
 
 The page and WebSocket use the existing TCP port 8090. WebRTC uses UDP 8090 on the same private IPv4 address. No firewall or router changes are made. Only use this on trusted networks. The page and adaptive stream use unencrypted HTTP and WebSocket. Keep the private link to yourself.
 
 ### Watching singers or spoken video
 
-Start with WebRTC and the default desktop capture setting. Both WebRTC and Adaptive Music use 10 ms stereo packets. To compare them, stop playback, choose **Adaptive** and keep **Video sync** selected. Video sync starts with a small queue and holds a little more audio when delivery becomes uneven. It drops stale audio after a long stall so the sound can catch up to the picture. If you hear gaps and uninterrupted music matters more, try **Balanced** or **Smooth**.
+Start with **Auto** and the default desktop capture setting. To compare Auto with Adaptive Opus, stop playback and choose **Video**. Both use 10 ms stereo packets. Video sync starts with a small queue and holds a little more audio when delivery becomes uneven. It drops stale audio after a long stall so the sound can catch up to the picture. If you hear gaps and uninterrupted music matters more, try **Balanced** or **Smooth**.
 
 For a quick check, open [the sync test](sync.html) on the PC while streaming. Click **Start sync check**. If the tick follows the dot crossing the line, advance the tick until they match. This estimates the offset by ear. It only changes the test. For a video player that supports audio offsets, try advancing the audio by that amount and fine-tune it against the actual video. AnySpeaker captures desktop sound and has no access to the video's timestamps.
 
 ### Audio quality
 
-In the browser, choose **Transport** and **Audio**, then select **Play**. Changing the audio option during playback stops the stream. Select **Play** to start with the new setting. All modes use stereo at 48 kHz. The data rates below exclude network overhead.
+On the phone, open **Settings → Advanced playback**. Under **Connection**, choose **WebRTC · Opus** to adjust **Audio quality**, or **Adaptive** to set **Audio format** and **Buffer**. If your choices differ from all four presets, the player shows **Custom playback**. Changing the audio or buffer during playback stops the stream. Select **Done**, then **Play** to start with the new settings. All modes use stereo at 48 kHz. The data rates below exclude network overhead.
 
-| Transport | Audio | Data rate | When to use it |
+| Connection | Audio | Data rate | When to use it |
 | --- | --- | ---: | --- |
-| Adaptive | Music · Opus 192 kbps | 192 kbps | Default for Adaptive. Uses the same private WebSocket as other Adaptive codecs. |
+| Adaptive | Opus · 192 kbps | 192 kbps | Default for Adaptive. Uses the same private WebSocket as other Adaptive codecs. |
 | Adaptive | Compressed stereo | 389 kbps with Video sync, otherwise 387 kbps | IMA ADPCM. Also used automatically if the browser cannot load the Opus decoder. |
 | Adaptive | Original · 16-bit PCM | 1.536 Mbps | Uncompressed 16-bit audio. |
 | Adaptive | Lossless · 16-bit FLAC | Variable | Preserves the 16-bit samples sent by the PC. Usually uses less bandwidth than 16-bit PCM. Noisy audio can take slightly more. |
@@ -113,7 +132,7 @@ The PC samples its active audio socket approximately every 50 ms. A brief queue 
 
 ## Optional diagnostic reports
 
-In the browser, open **Playback diagnostics** and turn on **Send diagnostics to this PC**. It starts off on every new page. You can change it before or during playback without interrupting audio. Your choice lasts for this page, including Stop, Play and automatic reconnects. Turning it off immediately stops new reports. The on-screen measurements still work.
+In the browser, open **Settings → Playback diagnostics** and turn on **Send diagnostics to this PC**. It starts off on every new page. You can change it before or during playback without interrupting audio. Your choice lasts for this page, including Stop, Play and automatic reconnects. Turning it off immediately stops new reports. The on-screen measurements still work.
 
 The player sends a small report about every two seconds during playback over the existing private WebSocket. It confirms when the PC saves a report. If you opt in partway through playback, reporting starts with fresh counters. No audio samples, names, device identifiers, addresses or pairing links are saved in the reports. There is no external reporting service. As with the player itself, use trusted Wi-Fi because the connection is unencrypted.
 
@@ -125,7 +144,7 @@ During WebRTC sharing, the GTK app adds an `rtp` section. It records whether the
 
 When sharing is enabled, Adaptive reports also include a PC-generated `tcp` section when Linux socket statistics are available. It contains the priority marking, sample count, peak TCP round trip, peak queued and unsent bytes, peak unacknowledged segments, new retransmissions, skipped visualiser updates and immediate receipt requests. Each interval starts fresh. The PC does not record addresses or packet contents. Turning off sharing clears the reporting counters and leaves the local display running.
 
-After the first report, click **Open diagnostics folder** in the desktop window. Each line in `diagnostics.jsonl` is a separate JSON record. At 4 MiB the log rolls over to `diagnostics.previous.jsonl`, replacing the older copy. Switching off leaves previously sent reports on the PC. To clear them, switch off sharing and delete both files from the appropriate folder.
+After the first report, choose **Settings → Open diagnostics folder** in the desktop window. Each line in `diagnostics.jsonl` is a separate JSON record. At 4 MiB the log rolls over to `diagnostics.previous.jsonl`, replacing the older copy. Switching off leaves previously sent reports on the PC. To clear them, switch off sharing and delete both files from the appropriate folder.
 
 | Computer | Diagnostics folder |
 | --- | --- |
@@ -135,7 +154,7 @@ After the first report, click **Open diagnostics folder** in the desktop window.
 
 ## If it stutters
 
-Open **Playback diagnostics** in the browser. These measurements cover the current connection. **Recent underruns** shows the last five events, newest first. Each entry pairs the arrival interval with the PC capture interval, dispatch delay, browser timer delay, audio clock state and queue depth after the previous packet. Times are relative to the audio clock. Compare values in the same entry to investigate a specific gap.
+Open **Settings → Playback diagnostics** in the browser. These measurements cover the current connection. **Recent underruns** shows the last five events, newest first. Each entry pairs the arrival interval with the PC capture interval, dispatch delay, browser timer delay, audio clock state and queue depth after the previous packet. Times are relative to the audio clock. Compare values in the same entry to investigate a specific gap.
 
 - **Estimated PC to Web Audio** is shown for Video sync once packet timing and a network round trip are available. It adds the first sample’s age at capture pull, desktop dispatch time, half the latest RTT and the queue ahead of that sample. Network asymmetry, the browser, speaker output and the video player can all affect actual lip sync.
 - **Unacknowledged audio** estimates how much audio the PC has sent without a receipt from the player. It includes the acknowledgement interval and return trip, so it can exceed the network delay. **Skipped by PC** counts audio the desktop chose to skip to catch up.

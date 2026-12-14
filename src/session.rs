@@ -1,7 +1,6 @@
 //! GTK session state and dispatch. Only the GTK thread owns the socket.
 mod capture;
 mod diagnostics;
-mod indicator;
 #[cfg(test)]
 mod tests;
 
@@ -19,7 +18,6 @@ use std::{
 };
 
 struct Active {
-    indicator: Option<indicator::Indicator>,
     levels: [u8; 40],
     new_levels: bool,
     network: network::Monitor,
@@ -71,6 +69,7 @@ pub(super) struct Session {
     log: diagnostics::Log,
     active: Option<Active>,
     quitting: bool,
+    pub(super) after_quit: Option<crate::update::Action>,
     pub(super) stopped_by_pc: bool,
     pub(super) warning: Option<String>,
 }
@@ -119,11 +118,9 @@ pub(super) fn stop(state: &State, reason: StopReason<'_>) {
         {
             return;
         }
-        // A disconnect can reach us between the panel click and the next poll.
-        let clicked = a.indicator.take().is_some_and(|i| i.stop_requested());
         a.detach_frames();
         let socket = a.ws.clone();
-        session.stopped_by_pc = clicked || matches!(reason, StopReason::Desktop);
+        session.stopped_by_pc = matches!(reason, StopReason::Desktop);
         (socket, session.stopped_by_pc)
     };
     if socket.state() == WebsocketState::Open {
@@ -148,13 +145,7 @@ pub(super) fn request_quit(state: &State) {
 pub(super) fn poll(state: &State) -> glib::ControlFlow {
     let mut session = state.borrow_mut();
     if let Some(a) = session.active.as_mut() {
-        if a.indicator
-            .as_ref()
-            .is_some_and(indicator::Indicator::stop_requested)
-        {
-            drop(session);
-            stop(state, StopReason::Desktop);
-        } else if a.worker.is_finished() {
+        if a.worker.is_finished() {
             let mut a = session.active.take().unwrap();
             drop(session);
             a.detach_frames();
@@ -269,7 +260,6 @@ pub(super) fn handle(
     state.borrow_mut().warning = None;
     state.borrow_mut().stopped_by_pc = false;
     state.borrow_mut().active = Some(Active {
-        indicator: None,
         levels: [0; 40],
         new_levels: false,
         rtp,
@@ -304,7 +294,6 @@ pub(super) fn handle(
             return glib::ControlFlow::Break;
         }
         match frame {
-            Frame::Started => indicator::show(&st, &socket),
             Frame::Levels(levels) => {
                 if let Some(a) = st.borrow_mut().active.as_mut() {
                     a.levels = levels;

@@ -6,7 +6,6 @@ use std::{
 };
 
 pub(super) enum Frame {
-    Started,
     Levels([u8; 40]),
     Audio(media::Packet, Instant, u32),
     Offer(String),
@@ -37,7 +36,6 @@ pub(super) fn stream(
         source
     };
     let mut p = media::Pipeline::on_lan(&source, mode, capture.video, capture.local)?;
-    tx.send(Frame::Started).map_err(|_| "Disconnected")?;
     if let Some(monitor) = capture.rtp {
         let mut last_sync: Option<Instant> = None;
         loop {

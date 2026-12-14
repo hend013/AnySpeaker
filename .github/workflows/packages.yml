@@ -66,18 +66,18 @@ jobs:
           key: ${{ matrix.target }}-release
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libgtk-3-dev libsoup-3.0-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev
       # The codec interoperability test invokes Node on each native platform.
       - name: Test desktop and audio codecs
         run: |
           cargo clippy --manifest-path portable/Cargo.toml --release --locked --all-targets -- -D warnings
           cargo test --manifest-path portable/Cargo.toml --release --locked
-      - name: Install Linux desktop build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev libsoup-3.0-dev \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev
-      - name: Test Linux installer and firewall previews
+      - name: Test Linux installer and firewall helper
         if: runner.os == 'Linux'
         run: |
           bash tests/install-linux.sh

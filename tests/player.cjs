@@ -6,7 +6,7 @@ let socket,peer,beat,probe,draw,startTimes=[],clock=0,chartHeight=0,packets=0;
 const nodes={},timers=new Map(),listeners={};
 const brush={createLinearGradient(){return {addColorStop(){}}},clearRect(){},beginPath(){},moveTo(){},lineTo(x,y){chartHeight=Math.max(chartHeight,y-150)},stroke(){}};
 function get(name){
- return nodes[name]??={dataset:{},classList:{toggle(){}},getContext:()=>brush,click(){this.onclick()}};
+ return nodes[name]??={dataset:{},setAttribute(k,v){this[k]=v},showModal(){this.open=true},close(){this.open=false},focus(){},classList:{toggle(){}},getContext:()=>brush,click(){this.onclick()}};
 }
 for(const id of ['transport','codec','buffer','opus']){
  const options=html.split('<select id="'+id+'">')[1].split('</select>')[0];
@@ -78,6 +78,11 @@ function reports(){
 }
 async function test(){
  assert.equal(get('#share').checked,false);
+ assert(get('#auto').checked);
+ get('#settings').click();
+ assert(get('#options').open);
+ get('#done').click();
+ assert(!get('#options').open);
  assert.equal(get('#buffer').value,'48');
  assert.equal(get('#codec').value,'music');
  assert.equal(get('#eq').checked,false);
@@ -113,16 +118,16 @@ async function test(){
  assert.equal(hints.receiver.jitterBufferTarget,40);
  for(let i=0;i<6;i++)context.tuneBuffer(hints,{received:200,jitter_ms:2});
  assert.equal(hints.requested,10);
- get('button').click();await socket.onopen();
+ get('#toggle').click();await socket.onopen();
  assert.equal(socket.message,'rtc256');
  await socket.onmessage({data:'v=0\r\n'});
  assert.equal(socket.message,'v=0\r\na=rtpmap:96 opus/48000/2\r\na=fmtp:96 minptime=10;useinbandfec=1;stereo=1\r\n');
  assert.equal(context.stereoAnswer('v=0\r\na=rtpmap:111 OPUS/48000/2\r\n'),'v=0\r\na=rtpmap:111 OPUS/48000/2\r\na=fmtp:111 stereo=1\r\n');
- get('button').click();
+ get('#toggle').click();
  get('#transport').value='adaptive';get('#transport').onchange();
  const guidance=get('#guidance');
  assert.match(guidance.textContent,/foreground/);
- get('button').click();await socket.onopen();
+ get('#toggle').click();await socket.onopen();
  assert.equal(socket.message,'video:ima');
  assert.equal(get('#musicNote').hidden,false);
  socket.onclose({code:1006});
@@ -130,13 +135,36 @@ async function test(){
  socket.onclose({code:4001});assert.equal(timers.size,0);
  fetchMode='wait';
  get('#codec').value='music';
- get('button').click();
+ get('#toggle').click();
  const cancelled=socket,loading=socket.onopen();
- get('button').click();finishLoad();await loading;
+ get('#toggle').click();finishLoad();await loading;
  assert.equal(cancelled.messages.length,0);
  fetchMode='ok';
+ const choose=id=>{const radio=get('#'+id);radio.checked=true;radio.onchange()};
+ for(const [id,format,delay,wire] of [
+   ['video','music','48','video:music'],['music','flac','125','flac'],['smooth','music','190','music']
+ ]){
+   choose(id);
+   assert.equal(get('#transport').value,'adaptive');
+   assert.equal(get('#codec').value,format);
+   assert.equal(get('#buffer').value,delay);
+   assert(!get('#auto').checked && get('#'+id).checked);
+   get('#toggle').click();await socket.onopen();
+   assert.equal(socket.message,wire);
+   assert(get('#presets').disabled);
+   get('#settings').click();get('#done').click();
+   assert.equal(socket.readyState,1);
+   get('#toggle').click();
+   assert(!get('#presets').disabled);
+ }
+ get('#buffer').value='65';get('#buffer').onchange();
+ assert.match(get('#presetHint').textContent,/Custom/);
+ assert(!get('#smooth').checked);
+ choose('auto');
+ assert.equal(get('#transport').value,'rtc');
+ choose('video');
  get('#eq').checked=true;
- get('button').click();await socket.onopen();
+ get('#toggle').click();await socket.onopen();
  assert.equal(socket.message,'eq:video:music');
  socket.onclose({code:1006});runTimer(1500);await socket.onopen();
  assert.equal(socket.message,'resume:eq:video:music');
@@ -144,7 +172,7 @@ async function test(){
  assert.equal(socket.readyState,3);
  for(const mode of ['music','ima','pcm24','flac','pcm']){
    clock=0;startTimes=[];playedFrames=0;
-   get('#codec').value=mode;get('button').click();await socket.onopen();
+   get('#codec').value=mode;get('#toggle').click();await socket.onopen();
    assert.equal(socket.message,'video:'+mode);
    const silence=Buffer.from('fff8aa1800ba00000000000060aa','hex');
    const [n,size]={music:[480,240],ima:[505,512],pcm:[256,1024],pcm24:[256,1536],flac:[1024,silence.length]}[mode];
@@ -188,13 +216,13 @@ async function test(){
      await socket.onmessage({data});
      assert.equal(socket.readyState,1);
    }
-   consent(false);get('button').click();
+   consent(false);get('#toggle').click();
  }
  console.log('Video sync default, retry, short packets, ACKs, all audio formats and timing passed');
  get('#buffer').value='190';get('#buffer').onchange();
  assert(get('#videoNote').hidden);
  get('#codec').value='ima';clock=0;
- get('button').click();socket.onopen();
+ get('#toggle').click();socket.onopen();
  const frame=new ArrayBuffer(1044),stamp=new DataView(frame);
  const send=async i=>{
    stamp.setUint32(0,Math.floor(i*1017/48),true);
@@ -230,12 +258,13 @@ async function test(){
  assert.equal(reports()[1].metrics.page_hidden,false);
  assert.equal(reports()[1].metrics.late_timer_ticks,0);
  assert.equal(reports()[1].metrics.latest_underrun,null);
- consent(false);get('button').click();
+ consent(false);get('#toggle').click();
  console.log('Smooth, foreground advice, delayed probes and visibility reports passed');
  get('#buffer').value='125';
  for(const mode of ['ima','pcm24','flac','pcm']){
    clock=0;startTimes=[];
-   get('#codec').value=mode;get('button').click();socket.onopen();assert.equal(socket.message,mode);
+   get('#codec').value=mode;get('#toggle').click();socket.onopen();assert.equal(socket.message,mode);
+   assert.equal(get('#toggle').textContent,'Cancel');
    await socket.onmessage({data:'viz:'+'{'.repeat(40)});draw(2010);assert(chartHeight>60);
    // A complete libFLAC frame of silence, with a valid CRC.
    const silence=Buffer.from('fff8aa1800ba00000000000060aa','hex');
@@ -253,7 +282,8 @@ async function test(){
    };
    for(let i=0;i<600;i++){
      if(i%90===89)await heartbeat();
-     await packet(i*n/48000,i%100===55?.085:0)
+     await packet(i*n/48000,i%100===55?.085:0);
+     if(i===0)assert.equal(get('#toggle').textContent,'Stop');
    }
    assert(Math.abs(startTimes.length*1024-600*n)<1200);
    for(let i=1;i<startTimes.length;i++)assert(Math.abs(startTimes[i]-startTimes[i-1]-1024/48000)<1e-8);
@@ -294,45 +324,47 @@ async function test(){
    assert.equal(reports()[1].metrics.underruns,0);
    assert.equal(reports()[1].metrics.arrival_max_ms,0);
    consent(false);
-   get('button').click();assert.equal(socket.readyState,3);
+   get('#toggle').click();assert.equal(socket.readyState,3);
    console.log(mode,'timed stream, matched RTT, ACKs, live recovery, diagnostics, visualiser and stop passed');
  }
- get('button').click();socket.onopen();
+ get('#toggle').click();socket.onopen();
  await socket.onmessage({data:new ArrayBuffer(10)});
- assert.match(get('p').textContent,/Invalid audio data/);
+ assert.match(get('#status').textContent,/Invalid audio data/);
 
  // A desktop stop must cancel playback even when only the close code arrives.
- get('button').click();socket.onopen();
+ get('#toggle').click();socket.onopen();
  socket.onclose({code:1006});
  runTimer(1500);socket.onopen();assert.equal(socket.message,'resume:pcm');
  socket.onclose({code:4001});
  assert.equal(timers.size,0);
- assert.equal(get('button').textContent,'Play');
- assert.match(get('p').textContent,/Stopped on PC/);
- get('button').click();socket.onopen();assert.equal(socket.message,'pcm');
+ assert.equal(get('#toggle').textContent,'Play');
+ assert.match(get('#status').textContent,/Stopped on PC/);
+ get('#toggle').click();socket.onopen();assert.equal(socket.message,'pcm');
  await socket.onmessage({data:'stopped'});
  assert.equal(socket.readyState,3);
  assert.equal(timers.size,0);
- assert.equal(get('button').textContent,'Play');
+ assert.equal(get('#toggle').textContent,'Play');
 
  get('#transport').value='rtc';get('#transport').onchange();
  assert(get('#codec').parentElement.hidden && !get('#opus').parentElement.hidden);
  assert.equal(get('#opus').value,'rtc256');
  for(const [mode,rate] of [['rtc','128'],['rtc320','320'],['rtc256','256']]){
    get('#opus').value=mode;
-   get('button').click();socket.onopen();assert.equal(socket.message,mode);
+   get('#toggle').click();socket.onopen();assert.equal(socket.message,mode);
+   assert.equal(get('#toggle').textContent,'Cancel');
    peer.change('connected');await heartbeat();
+   assert.equal(get('#toggle').textContent,'Stop');
    assert.match(get('#stats').textContent,new RegExp(rate+' kbps target'));
    socket.onclose({code:1006});runTimer(1500);socket.onopen();
    assert.equal(socket.message,'resume:'+mode);
-   get('button').click();
+   get('#toggle').click();
  }
- get('button').click();socket.onopen();
+ get('#toggle').click();socket.onopen();
  await socket.onmessage({data:'stopped'});
  assert(peer.closed);assert.equal(timers.size,0);
- assert.equal(get('button').textContent,'Play');
+ assert.equal(get('#toggle').textContent,'Play');
  console.log('Desktop stop, retry suppression and manual restart passed');
- get('button').click();socket.onopen();assert.equal(socket.message,'rtc256');
+ get('#toggle').click();socket.onopen();assert.equal(socket.message,'rtc256');
  const receiver={jitterBufferTarget:null};
  peer.ontrack({track:{},receiver});
  assert.equal(receiver.jitterBufferTarget,10);
@@ -366,23 +398,23 @@ async function test(){
  peer.change('disconnected');peer.change('connected');
  assert(![...timers.values()].includes(4000));
  for(let i=0;i<3;i++){clock+=2;await heartbeat()}
- assert(peer.closed);assert.equal(get('button').textContent,'Cancel');
+ assert(peer.closed);assert.equal(get('#toggle').textContent,'Cancel');
  consent(true);
  runTimer(1500);socket.onopen();assert.equal(socket.message,'diag:on');peer.change('connected');
  peer.change('disconnected');runTimer(4000);assert(peer.closed);
  runTimer(3000);socket.onopen();peer.change('failed');
  assert.equal(get('#transport').value,'adaptive');
  assert(!get('#codec').parentElement.hidden && get('#opus').parentElement.hidden);
- assert.equal(get('button').textContent,'Cancel');
+ assert.equal(get('#toggle').textContent,'Cancel');
  runTimer(400);await socket.onopen();
  assert.deepEqual(socket.messages,['resume:pcm','diag:on']);
  socket.onclose({code:4001});
- assert.equal(get('button').textContent,'Play');
+ assert.equal(get('#toggle').textContent,'Play');
  assert.equal(timers.size,0);
  consent(false);
  function startRTC(){
   get('#transport').value='rtc';get('#transport').onchange();
-  get('button').click();return socket.onopen();
+  get('#toggle').click();return socket.onopen();
  }
  const sound=()=>socket.onmessage({data:'viz:'+'{'.repeat(40)});
  const quiet=()=>socket.onmessage({data:'viz:'+'!'.repeat(40)});
@@ -398,7 +430,7 @@ async function test(){
   assert.equal(peer!==before,delay>=.25);
   assert.equal(socket.messages.filter(m=>m==='resync').length,delay>=.25?1:0);
   assert.equal(reports().length,0);
-  get('button').click();
+  get('#toggle').click();
  }
  // A slow measurement must never restart a stopped stream.
  bufferSeconds=1;
@@ -409,7 +441,7 @@ async function test(){
  let resolveQuiet;
  peer.getStats=()=>new Promise(resolve=>{resolveQuiet=resolve});
  const pendingQuiet=quiet();
- get('button').click();resolveQuiet(snapshot);await pendingQuiet;
+ get('#toggle').click();resolveQuiet(snapshot);await pendingQuiet;
  assert(!socket.messages.includes('resync'));
  assert.equal(timers.size,0);
  console.log('Pause checks preserve healthy audio, clear stale audio and respect Stop');
@@ -439,12 +471,12 @@ async function test(){
  assert.match(get('#report').textContent,/browser managed/);
  clock+=3;packets+=300;await heartbeat();
  assert.match(get('#report').textContent,/Timer delay 1000 ms/);
- get('button').click();
+ get('#toggle').click();
  await startRTC();
  peer.ontrack({track:{},receiver:{set jitterBufferTarget(v){throw Error('unsupported')}}});
  runTimer(8000);
  assert(peer.closed);
- get('button').click();
+ get('#toggle').click();
  assert.equal(timers.size,0);
  await startRTC();
  await socket.onmessage({data:'Error: Another player is connected.'});
@@ -454,7 +486,7 @@ async function test(){
  peer.change('connected');packets=0;clock+=6;await heartbeat();
  assert(peer.closed);
  assert.equal(get('#transport').value,'adaptive');
- get('button').click();
+ get('#toggle').click();
  assert.equal(timers.size,0);
  get('#codec').value='music';get('#eq').checked=true;get('#buffer').value='48';
  await startRTC();
@@ -463,7 +495,7 @@ async function test(){
  runTimer(400);await socket.onopen();
  assert.equal(socket.message,'resume:eq:video:music');
  assert.equal(get('#transport').value,'adaptive');
- get('button').click();
+ get('#toggle').click();
  context.RTCPeerConnection=undefined;
  await startRTC();
  assert.equal(socket.message,'eq:video:music');

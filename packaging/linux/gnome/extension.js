@@ -8,7 +8,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 export default class AnySpeaker extends Extension {
     enable() {
-        this._watch = Gio.bus_watch_name(Gio.BusType.SESSION, 'org.anyspeaker.Stream',
+        this._watch = Gio.bus_watch_name(Gio.BusType.SESSION, 'org.anyspeaker.Window',
             Gio.BusNameWatcherFlags.NONE,
             (bus, name, owner) => this._show(bus, owner),
             () => this._hide());
@@ -18,34 +18,44 @@ export default class AnySpeaker extends Extension {
         this._hide();
         const panel = new PanelMenu.Button(0, 'AnySpeaker', true);
         panel.can_focus = false;
-        const icons = new St.BoxLayout({style_class: 'panel-status-menu-box'});
-        icons.add_child(new St.Icon({
-            gicon: Gio.FileIcon.new(this.dir.get_child('anyspeaker.png')),
-            icon_size: 20,
-        }));
-        icons.add_child(new St.Icon({
-            icon_name: 'media-playback-stop-symbolic',
-            icon_size: 14,
-        }));
         const button = new St.Button({
-            child: icons,
+            child: new St.Icon({
+                gicon: Gio.FileIcon.new(this.dir.get_child('anyspeaker.png')),
+                icon_size: 20,
+            }),
             can_focus: true,
-            accessible_name: 'Stop AnySpeaker streaming',
+            accessible_name: 'Show AnySpeaker',
         });
-        button.connect('clicked', () => {
-            bus.call(owner, '/StatusNotifierItem', 'org.kde.StatusNotifierItem',
-                'Activate', new GLib.Variant('(ii)', [0, 0]), null,
-                Gio.DBusCallFlags.NO_AUTO_START, 1500, null, (connection, result) => {
-                    try {
-                        connection.call_finish(result);
-                    } catch (error) {
-                        console.warn(`Could not stop AnySpeaker: ${error.message}`);
-                    }
-                });
-        });
+        button.connect('clicked', () => this._activate(bus, owner));
         panel.add_child(button);
         Main.panel.addToStatusArea(this.uuid, panel);
         this._panel = panel;
+    }
+
+    _activate(bus, owner) {
+        // Activate from Shell with the click's timestamp. Wayland may reject
+        // a focus request made by a background application on its own.
+        const time = global.get_current_time();
+        bus.call('org.freedesktop.DBus', '/org/freedesktop/DBus',
+            'org.freedesktop.DBus', 'GetConnectionUnixProcessID',
+            new GLib.Variant('(s)', [owner]), null,
+            Gio.DBusCallFlags.NO_AUTO_START, 1500, null, (connection, result) => {
+                try {
+                    const [pid] = connection.call_finish(result).deepUnpack();
+                    const window = global.get_window_actors()
+                        .map(actor => actor.meta_window)
+                        .find(w => w?.get_pid() === pid && !w.skip_taskbar);
+                    if (window) {
+                        Main.activateWindow(window, time);
+                        return;
+                    }
+                    connection.call(owner, '/StatusNotifierItem', 'org.kde.StatusNotifierItem',
+                        'Activate', new GLib.Variant('(ii)', [0, 0]), null,
+                        Gio.DBusCallFlags.NO_AUTO_START, 1500, null, null);
+                } catch (error) {
+                    console.warn(`Could not show AnySpeaker: ${error.message}`);
+                }
+            });
     }
 
     _hide() {

@@ -26,7 +26,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Validate player, firewall previews and source package
+      - name: Validate player, firewall helper and source package
         run: |
           node tests/player.cjs
           node tests/playout.cjs
@@ -48,5 +48,9 @@ jobs:
           workspaces: portable
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install Linux tray build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev
       - name: Test the portable desktop and phone protocol
         run: cargo test --manifest-path portable/Cargo.toml --locked

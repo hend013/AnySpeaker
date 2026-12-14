@@ -1,22 +1,20 @@
-// One service for the lifetime of a stream. Plasma discovers it through its
-// watcher, and our GNOME panel button watches the same name directly.
-use super::{Socket, State};
+//! One StatusNotifierItem per running Linux app, independent of playback.
+//! GNOME's top bar button watches the same session bus name as the tray.
 use crate::protocol::{APP_ID, TITLE};
-use glib::variant::{ObjectPath, ToVariant};
-use std::{
-    rc::Rc,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+use gio::glib::{
+    self,
+    variant::{ObjectPath, ToVariant},
 };
+use std::sync::Mutex;
 
-pub const NAME: &str = "org.anyspeaker.Stream";
+pub const NAME: &str = "org.anyspeaker.Window";
+pub const SIZE: i32 = 32;
 pub const ITEM: &str = "org.kde.StatusNotifierItem";
 pub const PATH: &str = "/StatusNotifierItem";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const XML: &str = r#"<node>
   <interface name="org.kde.StatusNotifierItem">
+    <method name="ProvideXdgActivationToken"><arg type="s" direction="in"/></method>
     <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
     <property name="Category" type="s" access="read"/>
     <property name="Id" type="s" access="read"/>
@@ -33,7 +31,6 @@ const XML: &str = r#"<node>
 
 pub struct Indicator {
     cleanup: Option<Box<dyn FnOnce()>>,
-    stop: Arc<AtomicBool>,
 }
 
 fn register(bus: &gio::DBusConnection) {
@@ -56,35 +53,38 @@ fn register(bus: &gio::DBusConnection) {
 }
 
 impl Indicator {
-    fn new(bus: gio::DBusConnection) -> Result<Self, glib::Error> {
+    pub fn new(
+        mut rgba: Vec<u8>,
+        activate: impl Fn(Option<String>) + Send + Sync + 'static,
+    ) -> Result<Self, glib::Error> {
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;
         let node = gio::DBusNodeInfo::for_xml(XML)?;
         let info = node.lookup_interface(ITEM).expect("StatusNotifierItem XML");
-        let stop = Arc::new(AtomicBool::new(false));
-        let clicked = stop.clone();
-        let pixels = crate::brand::icon(32)
-            .map(|icon| {
-                // GTK supplies RGBA. The D-Bus pixmap uses big-endian ARGB.
-                let mut data = icon.read_pixel_bytes().to_vec();
-                for px in data.as_chunks_mut::<4>().0 {
-                    px.rotate_right(1);
-                }
-                vec![(32i32, 32i32, data)]
-            })
-            .unwrap_or_default()
-            .to_variant();
+        // The D-Bus pixmap uses big-endian ARGB.
+        for px in rgba.as_chunks_mut::<4>().0 {
+            px.rotate_right(1);
+        }
+        let pixels = vec![(SIZE, SIZE, rgba)].to_variant();
+        // Plasma supplies a single-use Wayland token before Activate.
+        let token = Mutex::new(None);
         let object = bus.register_object(
             PATH,
             &info,
-            move |_, _, _, _, method, _, invocation| {
-                if method == "Activate" {
-                    clicked.store(true, Ordering::Relaxed);
+            move |_, _, _, _, method, args, invocation| {
+                match method {
+                    "ProvideXdgActivationToken" => *token.lock().unwrap() = Some(args.child_get(0)),
+                    "Activate" => {
+                        let token = token.lock().unwrap().take();
+                        activate(token);
+                    }
+                    _ => unreachable!(),
                 }
                 invocation.return_value(None);
             },
             move |_, _, _, _, property| match property {
                 "Category" => "ApplicationStatus".to_variant(),
                 "Id" => APP_ID.to_variant(),
-                "Title" => format!("{TITLE} · Streaming").to_variant(),
+                "Title" => TITLE.to_variant(),
                 "Status" => "Active".to_variant(),
                 "WindowId" => 0i32.to_variant(),
                 "IconName" => APP_ID.to_variant(),
@@ -93,7 +93,7 @@ impl Indicator {
                     APP_ID,
                     Vec::<(i32, i32, Vec<u8>)>::new(),
                     TITLE,
-                    "Streaming · Click to stop",
+                    "Show AnySpeaker",
                 )
                     .to_variant(),
                 "ItemIsMenu" => false.to_variant(),
@@ -116,7 +116,7 @@ impl Indicator {
             .split(':')
             .any(|d| d == "GNOME");
         let watcher = (!gnome).then(|| {
-            // Register on startup and again if Plasma restarts mid-stream.
+            // Register on startup and again if Plasma restarts.
             gio::bus_watch_name_on_connection(
                 &bus,
                 WATCHER,
@@ -134,12 +134,7 @@ impl Indicator {
         };
         Ok(Self {
             cleanup: Some(Box::new(cleanup)),
-            stop,
         })
-    }
-
-    pub fn stop_requested(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
     }
 }
 
@@ -149,28 +144,4 @@ impl Drop for Indicator {
             cleanup();
         }
     }
-}
-
-pub fn show(state: &State, socket: &Socket) {
-    let weak = Rc::downgrade(state);
-    let socket = socket.clone();
-    gio::bus_get(
-        gio::BusType::Session,
-        gio::Cancellable::NONE,
-        move |result| {
-            let Some(state) = weak.upgrade() else { return };
-            let mut session = state.borrow_mut();
-            let Some(active) = session
-                .active
-                .as_mut()
-                .filter(|a| a.ws == socket && a.sender.is_some())
-            else {
-                return;
-            };
-            match result.and_then(Indicator::new) {
-                Ok(indicator) => active.indicator = Some(indicator),
-                Err(e) => eprintln!("Desktop indicator unavailable: {e}"),
-            }
-        },
-    );
 }

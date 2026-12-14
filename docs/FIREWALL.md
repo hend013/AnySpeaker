@@ -35,16 +35,39 @@ If incoming connections are blocked, open **System Settings → Network → Fire
 
 ## Linux
 
-Use the firewall already managing your machine. From the extracted Linux folder, users of UFW or firewalld can run the included helper with the receiving device’s IPv4 address, as an ordinary user.
+Installing, updating or opening AnySpeaker leaves your firewall alone. If pairing is blocked, **preview** the options as your desktop user. Replace `192.168.1.42` with the receiving device’s private IPv4 address.
 
 ```bash
-bash support/firewall-linux.sh 192.168.1.42
+~/.local/bin/anyspeaker-firewall 192.168.1.42
 ```
 
-The helper reads the local routing table and **only prints commands**. In the source tree it lives in `packaging/linux/`. Verify the interface and computer address match the private pairing link. Use only the section for your active firewall. Skip rules that already exist. Copy the relevant Add command only if needed and save its matching Undo command. If TCP 8090 already works, only consider the optional UDP rule.
+From the extracted archive, use `bash support/firewall-linux.sh 192.168.1.42`. In the source tree, use `bash packaging/linux/firewall-linux.sh 192.168.1.42`. The preview uses `ip` to find the direct Wi-Fi or Ethernet route. It needs no administrator access and changes nothing.
+
+1. Check the computer address against the QR link and confirm the interface.
+2. Use **only the firewall that manages your machine**. Several tools can be installed together. If UFW or firewalld manages your rules, use its section even if `nft` or `iptables` is present.
+3. Check for existing access. Copy **Add** for TCP 8090 only if the page cannot open. If the page already works, you can skip TCP. Add UDP 8090 separately if you need WebRTC.
+4. Keep the matching **Undo** command for each rule you add. Run it before uninstalling, changing networks or replacing an old address. Closing the app closes its listeners but leaves firewall rules in place.
+
+### Native nftables and iptables
+
+The preview prints separate `--install` and `--remove` commands. Run the helper as your regular user. It uses `sudo` for the selected firewall commands. Each rule matches one receiving device, computer address, interface and protocol. Installation checks the route again. Undo uses the original addresses, so it also works after a DHCP change.
+
+- **[nftables](https://netfilter.org/projects/nftables/manpage.html)** — Check `sudo nft -a list ruleset` for an existing `type filter hook input` chain in the `inet` or `ip` family. The preview assumes `inet filter input`. For a different chain, add `--nft-chain FAMILY TABLE CHAIN` to the preview, as shown below. Undo looks up the current handle of the exact tagged rule.
+- **[iptables](https://man7.org/linux/man-pages/man8/iptables.8.html)** — Check `sudo iptables -S INPUT`. The helper uses the IPv4 filter table’s INPUT chain with whichever backend your `iptables` command selects, including iptables-nft and iptables-legacy. Undo matches the full rule, including its AnySpeaker comment.
+
+For example, preview rules for the `incoming` chain of the `home` table in the `ip` family with
+
+```bash
+~/.local/bin/anyspeaker-firewall 192.168.1.42 --nft-chain ip home incoming
+```
+
+The helper changes the running rules only. It doesn’t create tables or chains, save firewall configuration or enable services. A reload or reboot can remove these rules. It appends to the chain or inserts before a final plain drop or reject. Earlier restrictions and [other input chains](https://wiki.nftables.org/wiki-nftables/index.php/Configuring_chains#Base_chain_priority) can still block traffic. If your policy is more complex, use your firewall’s own tools.
+
+### UFW and firewalld
+
+The helper prints commands for you to review and run manually.
 
 - [UFW](https://manpages.ubuntu.com/manpages/bionic/man8/ufw.8.html) applies persistent rules on the selected interface. Check `sudo ufw status verbose` first. Only delete a rule you added.
 - [firewalld](https://firewalld.org/documentation/man-pages/firewall-cmd.html) uses a [rich rule](https://firewalld.org/documentation/man-pages/firewalld.richlanguage.html) in the active interface zone. The suggested runtime rule expires after one hour. Use the matching removal command to end it sooner.
-- For another firewall, use the same device, interface, destination and port restrictions in its own management tool.
 
-After a DHCP address change, remove old rules and review the new addresses. Closing AnySpeaker closes the listeners. Manual firewall exceptions can outlive the app.
+For another firewall, use the same device, interface, destination and port restrictions in its own management tool.

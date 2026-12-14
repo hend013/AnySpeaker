@@ -1,7 +1,7 @@
 use crate::{
     player::{ICON, PAIRING_HINT},
     server::Control,
-    Result, TITLE,
+    tray, Result, APP_ID, TITLE,
 };
 use eframe::egui::{self, Button, Color32, Pos2, Rect, RichText, Stroke, Vec2};
 use qrcode::{Color, QrCode};
@@ -13,11 +13,14 @@ const MUTED: Color32 = Color32::from_rgb(199, 189, 176);
 const ACCENT: Color32 = Color32::from_rgb(245, 130, 67);
 
 pub fn run(control: Control, link: Result<String>) -> eframe::Result<()> {
+    let icon = eframe::icon_data::from_png_bytes(ICON).expect("Invalid icon");
+    let pixels = tray::pixels(&icon);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_app_id(APP_ID)
             .with_inner_size([396., 606.])
             .with_min_inner_size([355., 520.])
-            .with_icon(eframe::icon_data::from_png_bytes(ICON).expect("Invalid icon")),
+            .with_icon(icon),
         ..Default::default()
     };
     eframe::run_native(
@@ -35,6 +38,7 @@ pub fn run(control: Control, link: Result<String>) -> eframe::Result<()> {
                 .ok()
                 .map(|url| QrCode::new(url).expect("Pairing URL too long"));
             Ok(Box::new(Window {
+                _tray: tray::show(cc, pixels),
                 control,
                 link,
                 code,
@@ -46,6 +50,7 @@ pub fn run(control: Control, link: Result<String>) -> eframe::Result<()> {
 }
 
 struct Window {
+    _tray: Option<tray::Tray>,
     control: Control,
     link: Result<String>,
     code: Option<QrCode>,
@@ -97,6 +102,33 @@ fn visualizer(ui: &mut egui::Ui, levels: &mut [f32; 40], target: [u8; 40]) {
     }
 }
 
+fn settings(ui: &mut egui::Ui) {
+    ui.menu_button(RichText::new("⚙").size(21.), |ui| {
+        ui.label(format!("AnySpeaker {}", env!("CARGO_PKG_VERSION")));
+        ui.separator();
+        let folder = crate::directory().filter(|dir| dir.join(crate::report::FILE).is_file());
+        if ui
+            .add_enabled(folder.is_some(), Button::new("Open diagnostics folder"))
+            .on_disabled_hover_text("Share a playback report from your phone first.")
+            .clicked()
+        {
+            let opener = if cfg!(windows) {
+                "explorer.exe"
+            } else if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            };
+            if let Some(path) = folder {
+                let _ = std::process::Command::new(opener).arg(path).spawn();
+            }
+            ui.close();
+        }
+    })
+    .response
+    .on_hover_text("Settings");
+}
+
 impl eframe::App for Window {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let state = self.control.snapshot();
@@ -108,7 +140,16 @@ impl eframe::App for Window {
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.add_space(16.);
-                        ui.label(RichText::new(TITLE).strong().size(23.).color(INK));
+                        let title = ui.label(RichText::new(TITLE).strong().size(23.).color(INK));
+                        let mut header = ui.max_rect();
+                        header.set_top(title.rect.top());
+                        header.set_bottom(title.rect.bottom());
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(header)
+                                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                            settings,
+                        );
                         ui.add_space(14.);
                         ui.separator();
                         ui.add_space(17.);
@@ -176,23 +217,20 @@ impl eframe::App for Window {
                                         .fill(fill)
                                         .stroke(Stroke::NONE)
                                 };
+                                let width = if active { 176. } else { 268. };
                                 if ui
-                                    .add_sized([176., 42.], button(label, ACCENT, CANVAS))
+                                    .add_sized([width, 42.], button(label, ACCENT, CANVAS))
                                     .clicked()
                                 {
                                     ctx.copy_text(link.clone());
                                     self.copied = Some(Instant::now());
                                 }
-                                let stop = if active {
-                                    button("Stop", Color32::from_rgb(217, 185, 159), CANVAS)
-                                } else {
-                                    button("Stop", Color32::from_rgb(52, 49, 46), MUTED)
-                                };
-                                if ui
-                                    .add_enabled(active, stop.min_size(Vec2::new(84., 42.)))
-                                    .clicked()
-                                {
-                                    self.control.stop(false);
+                                if active {
+                                    let stop =
+                                        button("Stop", Color32::from_rgb(217, 185, 159), CANVAS);
+                                    if ui.add_sized([84., 42.], stop).clicked() {
+                                        self.control.stop(false);
+                                    }
                                 }
                             },
                         );
@@ -203,20 +241,6 @@ impl eframe::App for Window {
                                 .size(13.)
                                 .color(MUTED),
                         );
-                        if let Some(path) =
-                            crate::directory().filter(|dir| dir.join(crate::report::FILE).is_file())
-                        {
-                            if ui.button("Open diagnostics folder").clicked() {
-                                let opener = if cfg!(windows) {
-                                    "explorer.exe"
-                                } else if cfg!(target_os = "macos") {
-                                    "open"
-                                } else {
-                                    "xdg-open"
-                                };
-                                let _ = std::process::Command::new(opener).arg(path).spawn();
-                            }
-                        }
                     });
                 });
         });

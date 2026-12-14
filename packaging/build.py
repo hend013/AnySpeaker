@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 import zipfile
 
+from linux import formats
 from macos.dmg import create_dmg
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,12 +38,14 @@ def source_files():
     files = {
         *HELP_FILES, "README.md", "docs/CONTRIBUTING.md", "docs/PACKAGING.md",
         "docs/PROTOCOL.md", "docs/RELEASE.md",
+        "docs/screenshots/linux.png", "docs/screenshots/player.png",
         "Cargo.toml", "Cargo.lock", "portable/Cargo.toml", "portable/Cargo.lock",
         "portable/build.rs", "install.sh", "uninstall.sh",
         "assets/anyspeaker.png", "assets/anyspeaker.svg", "assets/anyspeaker-wordmark.svg",
         "assets/anyspeaker.icns", "assets/anyspeaker.ico", "assets/opus.wasm", "assets/opus-LICENSE.txt",
-        "src/style.css", "src/media/music.gst", "src/player/index.html", "src/player/style.css",
+        "src/style.css", "src/maintenance.sh", "src/media/music.gst", "src/player/index.html", "src/player/style.css",
         "packaging/build.py", "packaging/verify.py", "packaging/release.py",
+        "packaging/linux/formats.py", f"packaging/linux/{formats.DESKTOP}", f"packaging/linux/{formats.METAINFO}",
         "packaging/linux/firewall-linux.sh", *("packaging/linux/" + name for name in GNOME_FILES),
         "packaging/macos/build.command", "packaging/macos/dmg.py",
         "packaging/windows/Firewall.ps1", "packaging/windows/setup.iss",
@@ -237,12 +240,20 @@ def build(target):
     ver = version()
     names = {"windows": "windows-x64", "windows-gnu": "windows-x64",
              "macos": "macos-universal", "linux": "linux-x64", "source": "source"}
-    if target == "linux" and (sys.platform != "linux" or platform.machine() != "x86_64"):
+    portable_formats = {"flatpak": formats.flatpak, "appimage": formats.appimage}
+    if (target == "linux" or target in portable_formats) and (sys.platform != "linux" or platform.machine() != "x86_64"):
         raise SystemExit("Use an x86-64 Linux host for the Linux packages.")
     if target == "windows" and sys.platform != "win32":
         raise SystemExit("Build the installer on Windows. Use windows-gnu for a portable ZIP.")
     DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DIST) as temp:
+        if target in portable_formats:
+            stage = Path(temp)
+            binary = compile_app(PORTABLE, LINUX)
+            copy_files(stage / "docs", HELP_FILES)
+            notices(stage / "docs", (LINUX,), PORTABLE)
+            save_download(portable_formats[target](stage, binary, f"AnySpeaker-{ver}-linux-x64"))
+            return
         dest = Path(temp) / f"AnySpeaker-{ver}-{names[target]}"
         dest.mkdir()
         if target == "source":
@@ -268,5 +279,5 @@ def build(target):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", choices=["macos", "windows", "windows-gnu", "linux", "source"])
+    parser.add_argument("target", choices=["macos", "windows", "windows-gnu", "linux", "appimage", "flatpak", "source"])
     build(parser.parse_args().target)

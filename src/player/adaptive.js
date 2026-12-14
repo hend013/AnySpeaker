@@ -47,6 +47,7 @@ function pcm(data) {
   }
   const header = new DataView(data);
   const seq = header.getUint32(8, true);
+  if (player.lastSeq === null) setAction('Stop');
   player.receive(seq, header.getUint32(12, true), header.getUint32(16, true));
   acknowledge(t);
   player.push(

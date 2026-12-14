@@ -40,6 +40,7 @@ for i in {1..80}; do [[ -S "$XDG_RUNTIME_DIR/pulse/native" ]] && break; sleep .0
 pactl load-module module-null-sink sink_name=isolated_test_output rate=48000 channels=2 >/dev/null
 pactl set-default-sink isolated_test_output
 if [[ ${ANYSPEAKER_TEST_PORTABLE:-} == 1 ]]; then
+    timeout 15s cargo test --manifest-path portable/Cargo.toml --locked --release -- --ignored --exact tray::tests::linux_activation --nocapture
     timeout 30s cargo test --manifest-path portable/Cargo.toml --locked --release -- --ignored --exact server::tests::portable_pipewire --nocapture
     exit
 fi
@@ -56,5 +57,6 @@ chmod +x "$XDG_RUNTIME_DIR/pactl"
 export PATH="$XDG_RUNTIME_DIR:$PATH"
 # Use the test's Plasma watcher even on a GNOME development machine.
 export XDG_CURRENT_DESKTOP=KDE
+timeout 10s cargo test --locked --release -- --ignored --exact settings::cancel_update
 timeout 30s cargo test --locked --release -- --ignored --exact session::tests::desktop_session --nocapture
 SCRIPT

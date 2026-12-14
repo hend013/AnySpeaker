@@ -6,7 +6,7 @@ Start with the [download links and uninstall instructions](../README.md#download
 
 - **Windows** — Windows 10 or 11 x64 with a stereo output and an OpenGL-capable driver. The installer creates a Start shortcut for your account and installs into `%LOCALAPPDATA%\Programs\AnySpeaker`. No administrator account is required.
 - **Mac** — macOS 14.6 or later on Apple silicon or Intel. Open the DMG and drag the app to Applications. Select an output-only device such as the built-in speakers. Allow system audio capture and local network access when prompted.
-- **Linux** — An x86-64 glibc desktop with X11 or Wayland, OpenGL, coreutils and PulseAudio or PipeWire with PulseAudio compatibility. Install `pactl` and `parec` if missing. Debian and Ubuntu provide them in `pulseaudio-utils`. Extract the whole archive before using `bash install.sh`. It selects GTK when the [desktop dependencies](CONTRIBUTING.md#linux-gtk-checks) are present, otherwise it installs the portable app. Use `./anyspeaker` to run directly.
+- **Linux** — An x86-64 glibc desktop with X11 or Wayland, OpenGL, GLib with GIO, coreutils and PulseAudio or PipeWire with PulseAudio compatibility. Install `pactl` and `parec` if missing. Debian and Ubuntu provide them in `pulseaudio-utils`. Extract the whole archive before using `bash install.sh`. It selects GTK when the [desktop dependencies](CONTRIBUTING.md#linux-gtk-checks) are present, otherwise it installs the portable app. Use `./anyspeaker` to run directly.
 
 Windows uses [WASAPI loopback](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) and macOS uses a private [Core Audio tap](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps). Both mirror playback without changing the computer output or volume. Select a mono or stereo device before selecting Play. The Mac build rejects devices with a recording input to avoid microphone capture. Linux switches audio to the paired device and restores the previous output when you stop.
 
@@ -56,6 +56,7 @@ On a Linux development machine with Chromium and the [GTK dependencies](CONTRIBU
 
 ```bash
 ANYSPEAKER_CHROME=$(command -v google-chrome-stable) cargo test --manifest-path portable/Cargo.toml --locked --release -- --ignored --exact server::tests::browser_receives_webrtc_audio
+bash tests/firewall.sh
 bash tests/install-linux.sh
 bash tests/desktop.sh --portable
 bash tests/desktop.sh
@@ -71,6 +72,6 @@ Publishing always builds all three platforms, regardless of the test selection. 
 
 The [Releases page](https://github.com/hend013/AnySpeaker/releases) follows the repository’s visibility. People need access to a private repository to download its builds. GitHub also provides source archives for developers.
 
-For each target, extract the actual package on a clean machine. Check the app icon, launch and QR link, permissions, WebRTC and Adaptive audio using distinct left and right channels, second-listener rejection, Stop, a lost connection, closing mid-stream and the next launch. Check that local output is preserved or restored as described above. Test native firewall prompts and the TCP-only fallback on a trusted network. A cross-compile or a Wine launch cannot verify native audio or permission prompts.
+For each target, extract the actual package on a clean machine. Check the app icon, launch and QR link. Minimise AnySpeaker before pairing and again during playback. Click its tray or menu bar icon each time and verify the same window regains focus, audio continues and the icon disappears on exit. Check permissions, WebRTC and Adaptive audio using distinct left and right channels, second-listener rejection, Stop, a lost connection, closing mid-stream and the next launch. Check that local output is preserved or restored as described above. Test native firewall prompts and the TCP-only fallback on a trusted network. A cross-compile or a Wine launch cannot verify native audio or permission prompts.
 
 These are development packages. Before public distribution, review third-party notices, [sign Windows binaries](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool) before archiving, and use your Developer ID Application identity with `ANYSPEAKER_SIGN_IDENTITY` for macOS. [Notarize the Mac app](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), staple the ticket, rearchive and regenerate checksums after signing. No signing credentials are embedded.
