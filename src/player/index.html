@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#242321">
+<title>AnySpeaker</title>
+<link rel="icon" type="image/png" href="/anyspeaker.png?v=4">
+<link rel="apple-touch-icon" sizes="180x180" href="/anyspeaker.png?v=4">
+<meta name="apple-mobile-web-app-title" content="AnySpeaker">
+<style>
+/* style.css */
+</style>
+<main>
+<header><h1>AnySpeaker</h1><small>48 kHz · Stereo</small></header>
+<canvas id="spectrum" width="800" height="300" aria-label="Live audio spectrum"></canvas>
+<p id="status" role="status">Ready to play</p>
+<div id="stats">{{output_hint}}</div>
+<button id="toggle">Play</button><audio playsinline autoplay></audio>
+<button id="resumeAudio" hidden>Resume audio</button>
+<small id="guidance" role="status">Keep this page in the foreground while playing.</small>
+<section>
+<label>Transport <select id="transport"><option value="adaptive">Adaptive</option><option value="rtc" selected>WebRTC · Opus</option></select></label>
+<label>Audio <select id="codec">
+<option value="music" selected>Music · Opus 192 kbps</option>
+<option value="ima">Compressed stereo</option>
+<option value="pcm">Original · 16-bit PCM</option>
+<option value="flac">Lossless · 16-bit FLAC</option>
+<option value="pcm24">24-bit PCM</option>
+</select></label>
+<small id="musicNote" role="status" hidden>Music decoder unavailable. Using Compressed stereo.</small>
+<label id="opusRow" hidden>Audio <select id="opus">
+<option value="rtc">Opus · 128 kbps</option>
+<option value="rtc256" selected>Opus · 256 kbps</option>
+<option value="rtc320">Opus · 320 kbps</option>
+</select></label>
+<label>Buffer <select id="buffer">
+<option value="48" selected>Video sync</option>
+<option value="65">Fast</option>
+<option value="125">Balanced</option>
+<option value="190">Smooth</option>
+</select></label>
+<small id="videoNote">Video sync skips delayed audio to keep up with the picture. If you hear gaps, try Balanced or Smooth.</small>
+<small id="rtcNote">WebRTC manages buffering. If it can’t connect, the player switches to Adaptive.</small>
+<label class="share" for="eq">Speaker EQ · Clear vocals
+<input id="eq" class="switch" type="checkbox" role="switch" autocomplete="off"></label>
+<button id="test">Test speaker</button>
+</section>
+<details><summary>Playback diagnostics</summary>
+<label class="share" for="share">Send diagnostics to this PC
+<input id="share" class="switch" type="checkbox" role="switch" autocomplete="off" aria-describedby="shareNote"></label>
+<small id="shareNote">Share audio settings, playback timing, buffering, connection statistics and whether this page was hidden over unencrypted local Wi-Fi. No audio or device IDs. The PC keeps recent reports after you switch this off.</small>
+<small id="shareStatus" role="status">Off · Diagnostics stay on this device</small>
+<div id="report">Select Play to measure streaming.</div>
+<small>RTT measures the network round trip. Video sync estimates delay to Web Audio using half the RTT. Your speaker adds further delay.</small>
+<small><a style="color:inherit" href="opus-LICENSE.txt?v=1" target="_blank" rel="noreferrer">Opus decoder licence</a></small></details>
+</main>
+<script>
+'use strict';
+/* playout.js */
+/* lossless.js */
+/* music.js */
+/* ima.js */
+/* adaptive.js */
+/* webrtc.js */
+/* player.js */
+</script>

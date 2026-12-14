@@ -1,22 +1,12 @@
-//! Wire format and the embedded player shared by both desktop front ends.
+//! Wire format and playback settings shared by both desktop front ends.
 use crate::Result;
 
 // TCP serves the player and Adaptive audio. WebRTC binds UDP on the
 // same address and port number at playback time only.
 pub const PORT: u16 = 8090;
-pub const PAGE: &str = include_str!("player.html");
-pub const PLAYOUT: &str = include_str!("playout.js");
-pub const LOSSLESS: &str = include_str!("lossless.js");
 pub const TITLE: &str = "AnySpeaker";
 pub const APP_ID: &str = env!("CARGO_PKG_NAME");
 pub const WS_PROTOCOL: &str = "anyspeaker-v3";
-
-pub fn page() -> String {
-    PAGE.replace("/* PLAYOUT */", PLAYOUT)
-        .replace("/* MUSIC */", include_str!("music.js"))
-        .replace("/* WEBRTC */", include_str!("webrtc.js"))
-        .replace("/* LOSSLESS */", LOSSLESS)
-}
 
 pub fn opus_bitrate(mode: &str) -> Option<u32> {
     match mode {
@@ -58,5 +48,26 @@ pub fn sample_frames(mode: &str, packet: &[u8]) -> Result<u32> {
         // frame independently so a skip never needs a new stream header.
         "flac" if packet.starts_with(&[0xff, 0xf8, 0xaa]) => Ok(1024),
         _ => Err(format!("Unexpected {mode} audio packet")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_settings() {
+        assert_eq!(playback("eq:video:music"), Some(("music", true, true)));
+        assert_eq!(playback("eq:rtc256"), Some(("rtc256", false, true)));
+        assert_eq!(playback("video:ima"), Some(("ima", true, false)));
+        for bad in [
+            "eq:diag:on",
+            "video:rtc",
+            "eq:eq:pcm",
+            "resume:music",
+            "video:",
+        ] {
+            assert!(playback(bad).is_none());
+        }
     }
 }

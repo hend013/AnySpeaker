@@ -37,5 +37,5 @@ if __name__ == "__main__":
         subprocess.run([
             "gh", "release", "create", f"v{ver}", "--repo", os.environ["GITHUB_REPOSITORY"],
             "--target", os.environ["GITHUB_SHA"], "--title", f"AnySpeaker {ver}",
-            "--notes-file", ROOT / "packaging/release.md", *files,
+            "--notes-file", ROOT / "docs/RELEASE.md", *files,
         ], check=True)

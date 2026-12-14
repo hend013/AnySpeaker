@@ -1,6 +1,7 @@
 // One service for the lifetime of a stream. Plasma discovers it through its
 // watcher, and our GNOME panel button watches the same name directly.
-use super::{Socket, State, APP_ID, TITLE};
+use super::{Socket, State};
+use crate::protocol::{APP_ID, TITLE};
 use glib::variant::{ObjectPath, ToVariant};
 use std::{
     rc::Rc,
@@ -60,7 +61,7 @@ impl Indicator {
         let info = node.lookup_interface(ITEM).expect("StatusNotifierItem XML");
         let stop = Arc::new(AtomicBool::new(false));
         let clicked = stop.clone();
-        let pixels = super::brand::icon(32)
+        let pixels = crate::brand::icon(32)
             .map(|icon| {
                 // GTK supplies RGBA. The D-Bus pixmap uses big-endian ARGB.
                 let mut data = icon.read_pixel_bytes().to_vec();

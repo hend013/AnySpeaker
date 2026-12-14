@@ -1,13 +1,10 @@
-use crate::Result;
+use crate::{player::ICON, Result};
 use gtk::gdk_pixbuf::Pixbuf;
 use std::path::Path;
 
-const ORIGINAL: &[u8] = include_bytes!("../assets/anyspeaker.png");
-pub const URL: &str = "/anyspeaker.png";
-
 fn surface(size: i32) -> Result<cairo::ImageSurface> {
     let original =
-        cairo::ImageSurface::create_from_png(&mut &ORIGINAL[..]).map_err(|e| e.to_string())?;
+        cairo::ImageSurface::create_from_png(&mut &ICON[..]).map_err(|e| e.to_string())?;
     let scaled = cairo::ImageSurface::create(cairo::Format::ARgb32, size, size)
         .map_err(|e| e.to_string())?;
     let context = cairo::Context::new(&scaled).map_err(|e| e.to_string())?;
@@ -50,8 +47,4 @@ fn shared_icon() {
     let bytes = png(180).unwrap();
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
     assert_eq!(surface(36).unwrap().height(), 36);
-    assert_eq!(crate::PAGE.matches(URL).count(), 2);
-    assert!(crate::PAGE.contains(&format!("<h1>{}</h1>", crate::TITLE)));
-    assert!(crate::PAGE.contains(&format!("<title>{}</title>", crate::TITLE)));
-    assert!(crate::PAGE.contains(&format!("'{}'", crate::WS_PROTOCOL)));
 }

@@ -3,6 +3,8 @@ mod audio;
 mod capture;
 #[path = "../../src/flow.rs"]
 mod flow;
+#[path = "../../src/player/mod.rs"]
+mod player;
 #[path = "../../src/protocol.rs"]
 mod protocol;
 #[path = "../../src/report.rs"]
@@ -17,7 +19,6 @@ mod ui;
 use protocol::{APP_ID, TITLE};
 use std::path::PathBuf;
 type Result<T> = std::result::Result<T, String>;
-const ICON: &[u8] = include_bytes!("../../assets/anyspeaker.png");
 
 fn directory() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]

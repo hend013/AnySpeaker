@@ -1,7 +1,8 @@
 use std::env;
 fn main() {
-    println!("cargo:rerun-if-changed=../assets/anyspeaker.ico");
+    println!("cargo:rerun-if-changed=build.rs");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=../assets/anyspeaker.ico");
         let mut res = winresource::WindowsResource::new();
         res.set_icon("../assets/anyspeaker.ico")
             .set("ProductName", "AnySpeaker")

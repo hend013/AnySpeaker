@@ -2,7 +2,7 @@
 # Print commands for review. Never run a privileged command or change a rule.
 set -euo pipefail
 die() { printf '%s\n' "$1" >&2; exit 1; }
-[[ $# == 1 ]] || die "Usage: bash firewall-linux.sh PHONE_IPV4"
+[[ $# == 1 ]] || die "Usage: bash firewall-linux.sh DEVICE_IPV4"
 phone=$1
 
 private_ipv4() {
@@ -15,11 +15,11 @@ private_ipv4() {
     [[ $1 =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.) ]]
 }
 
-private_ipv4 "$phone" || die "Supply your phone's private Wi-Fi IPv4 address."
+private_ipv4 "$phone" || die "Supply the receiving device's private IPv4 address."
 # A route lookup reads the local routing table without contacting the phone.
 route=$(ip -4 route get "$phone") || die "No IPv4 route to that address."
 [[ $route != *" via "* && $route =~ ^[^[:space:]]+[[:space:]]+dev[[:space:]]+([^[:space:]]+) ]] ||
-    die "The phone must be on a directly connected local network."
+    die "The receiving device must be on a directly connected local network."
 device=${BASH_REMATCH[1]}
 [[ $device =~ ^(wl|en|eth)[a-zA-Z0-9_.-]+$ ]] || die "Choose a Wi-Fi or Ethernet network."
 [[ $route =~ [[:space:]]src[[:space:]]+([0-9.]+) ]] || die "No local address for this route."

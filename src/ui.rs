@@ -1,5 +1,18 @@
-use super::*;
+use crate::{
+    brand,
+    player::PAIRING_HINT,
+    protocol::{APP_ID, TITLE},
+    report,
+    session::{self, request_quit, stop, State, StopReason},
+    Result,
+};
 use gtk::cairo::{LineCap, LinearGradient};
+use gtk::prelude::*;
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 pub fn direct_capture_option() -> gtk::CheckButton {
     gtk::CheckButton::builder()
@@ -98,7 +111,8 @@ pub fn build(
     qr.set_halign(gtk::Align::Center);
     qr.set_widget_name("qr");
     col.add(&qr);
-    let hint = gtk::Label::new(Some("Scan the code with your phone and tap Play."));
+    let hint = gtk::Label::new(Some(PAIRING_HINT));
+    hint.set_justify(gtk::Justification::Center);
     col.add(&hint);
     let copy = gtk::Button::with_label("Copy private link");
     copy.set_widget_name("copy-link");
@@ -108,11 +122,11 @@ pub fn build(
         button.set_label("Link copied")
     });
     col.add(&copy);
-    let folder = diagnostics::directory();
+    let folder = session::diagnostics_directory();
     let logs = gtk::Button::with_label("Open diagnostics folder");
     logs.set_tooltip_text(folder.to_str());
     logs.set_no_show_all(true);
-    let previous_logs = folder.join("diagnostics.jsonl").is_file();
+    let previous_logs = folder.join(report::FILE).is_file();
     logs.set_visible(previous_logs);
     logs.connect_clicked(move |_| {
         gio::AppInfo::launch_default_for_uri_async(
@@ -170,15 +184,10 @@ pub fn build(
     let hidden = minimized.clone();
     glib::timeout_add_local(Duration::from_millis(100), move || {
         let session = st.borrow();
-        if session.log.saved && !logs.is_visible() {
+        if session.diagnostics_saved() && !logs.is_visible() {
             logs.show();
         }
-        let codec = match session.active.as_ref() {
-            Some(a) if a.sender.is_none() => "stopping",
-            Some(a) => a.codec.as_str(),
-            None if session.warning.is_some() => "warning",
-            None => "idle",
-        };
+        let codec = session.status();
         if last != codec {
             let idle = matches!(codec, "idle" | "warning");
             native.set_sensitive(idle);
@@ -207,11 +216,11 @@ pub fn build(
             } else if codec == "stopping" {
                 "Please wait while the PC output is restored."
             } else if idle && session.stopped_by_pc {
-                "Tap Play on your phone or scan the code to pair."
+                "Select Play in the browser or scan the QR code."
             } else if idle {
-                "Scan the code with your phone and tap Play."
+                PAIRING_HINT
             } else {
-                "Stop here, on your phone or from the panel."
+                "Stop here, in the browser or from the panel."
             });
             qr.set_visible(idle);
             copy.set_visible(idle);
@@ -221,12 +230,7 @@ pub fn build(
         }
         if !hidden.get() && Instant::now() >= network_at {
             network_at = Instant::now() + Duration::from_millis(500);
-            if let Some((s, priority)) = session
-                .active
-                .as_ref()
-                .filter(|a| a.sender.is_some())
-                .and_then(|a| a.network.latest.map(|s| (s, a.network.priority)))
-            {
+            if let Some((s, priority)) = session.tcp() {
                 tcp.set_text(&format!(
                     "TCP {} ms  ·  Queue {} B  ·  Unsent {} B",
                     s.rtt_ms, s.send_queue_bytes, s.unsent_bytes
@@ -250,7 +254,7 @@ pub fn build(
             return glib::ControlFlow::Continue;
         }
         let session = st.borrow();
-        let target = session.active.as_ref().map(|a| a.levels).unwrap_or([0; 40]);
+        let target = session.levels();
         let mut changed = false;
         for (v, t) in values.borrow_mut().iter_mut().zip(target) {
             let t = f64::from(t) / 100.;

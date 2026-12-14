@@ -17,10 +17,12 @@ fail() {
 # The download includes two ready-to-run builds. A source checkout only
 # installs the GTK binary built by the developer and never starts it.
 support=.
+gnome=packaging/linux/gnome
 gtk=target/release/anyspeaker
 start=false
 if [[ -d support ]]; then
     support=support
+    gnome=support/gnome
     gtk=support/anyspeaker-gtk
     start=true
 fi
@@ -34,7 +36,7 @@ esac
 [[ -f uninstall.sh ]] || fail "Keep uninstall.sh next to install.sh."
 if [[ $support != . ]]; then
     [[ -x ./anyspeaker && -f "$support/assets/anyspeaker.png" &&
-       -f "$support/gnome/extension.js" && -f "$support/gnome/metadata.json" ]] ||
+       -f "$gnome/extension.js" && -f "$gnome/metadata.json" ]] ||
         fail "Extract the entire AnySpeaker archive before installing."
 fi
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -70,7 +72,7 @@ prepare_gtk() {
 binary=$gtk
 sizes=(16 24 32 48 64 96 128 256 512)
 if ! prepare_gtk; then
-    [[ $support != . ]] || fail 'Check the Linux build instructions in GUIDE.md.'
+    [[ $support != . ]] || fail 'Check the Linux build instructions in docs/CONTRIBUTING.md.'
     command -v parec >/dev/null || fail 'Install the PulseAudio tools (pactl and parec) and run the installer again.'
     echo "Installing the portable build with desktop shortcuts. GTK integration is unavailable."
     binary=./anyspeaker
@@ -194,8 +196,8 @@ if [[ $binary == "$gtk" && ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* &&
     extension="$data/gnome-shell/extensions/$uuid"
     first_install=false
     [[ -e "$extension/metadata.json" ]] || first_install=true
-    put 644 "$support/gnome/extension.js" "$extension/extension.js"
-    put 644 "$support/gnome/metadata.json" "$extension/metadata.json"
+    put 644 "$gnome/extension.js" "$extension/extension.js"
+    put 644 "$gnome/metadata.json" "$extension/metadata.json"
     put 644 "$support/assets/anyspeaker.png" "$extension/anyspeaker.png"
 
     old_uuid="$old@$old.local"

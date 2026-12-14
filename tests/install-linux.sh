@@ -16,7 +16,7 @@ bin="$HOME/.local/bin/anyspeaker"
 mkdir -p "$temp/tools" "$bundle/support/assets" "$XDG_STATE_HOME/iphone-live" "$apps"
 cp install.sh uninstall.sh "$bundle/"
 cp assets/anyspeaker.png "$bundle/support/assets/"
-cp -r gnome "$bundle/support/"
+cp -r packaging/linux/gnome "$bundle/support/"
 echo 'retain me' > "$XDG_STATE_HOME/iphone-live/report"
 echo 'custom shortcut' > "$apps/iphone-live.desktop"
 echo 'unrelated' > "$apps/other.desktop"
@@ -67,7 +67,7 @@ wait_for_start() {
 wait_for_start GTK
 cmp "$bin" "$bundle/support/anyspeaker-gtk"
 cmp "$bin-uninstall" uninstall.sh
-cmp "$extension/extension.js" gnome/extension.js
+cmp "$extension/extension.js" packaging/linux/gnome/extension.js
 grep -Fqx "Exec=\"$bin\"" "$apps/anyspeaker.desktop"
 grep -Fqx "Exec=\"$bin-uninstall\"" "$apps/anyspeaker-uninstall.desktop"
 if command -v desktop-file-validate >/dev/null; then
@@ -109,13 +109,22 @@ grep -q 'unrelated' "$apps/other.desktop"
 export HOME="$temp/source user" XDG_CURRENT_DESKTOP=KDE
 unset XDG_DATA_HOME XDG_STATE_HOME DISPLAY
 mv "$bundle/support" "$bundle/source"
-mkdir -p "$bundle/target/release"
+mkdir -p "$bundle/target/release" "$bundle/packaging/linux"
 mv "$bundle/source/anyspeaker-gtk" "$bundle/target/release/anyspeaker"
+mv "$bundle/source/gnome" "$bundle/packaging/linux/"
+mv "$bundle/source/assets" "$bundle/"
 "$bundle/install.sh"
 cmp "$HOME/.local/bin/anyspeaker" "$bundle/target/release/anyspeaker"
+extension="$HOME/.local/share/gnome-shell/extensions/anyspeaker@anyspeaker.local"
+[[ ! -e $extension ]]
+XDG_CURRENT_DESKTOP=GNOME "$bundle/install.sh"
+cmp "$extension/extension.js" packaging/linux/gnome/extension.js
+cmp "$extension/metadata.json" packaging/linux/gnome/metadata.json
+cmp "$extension/anyspeaker.png" assets/anyspeaker.png
 [[ $(grep -c '^started' "$LOG") == 2 ]]
 printf 'n\n' | "$bundle/uninstall.sh"
 [[ -x $HOME/.local/bin/anyspeaker ]]
 printf 'yes\n' | "$bundle/uninstall.sh"
 [[ ! -e $HOME/.local/bin/anyspeaker && ! -e $HOME/.local/share/applications/anyspeaker.desktop ]]
+[[ ! -e $extension ]]
 echo 'Linux installer, automatic start, upgrades, fallback and uninstall passed.'

@@ -158,3 +158,35 @@ pub fn append(dir: &Path, line: &[u8]) -> io::Result<()> {
         .open(path)?
         .write_all(line)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_valid_metrics_for_the_current_transport() {
+        let body = r#"{"interval_ms":2000,"rtt_ms":5,"metrics":{"kind":"webrtc","received":87,"lost":-1,"jitter_ms":6}}"#;
+        for mode in ["rtc", "rtc256", "rtc320"] {
+            assert!(Report::parse(body, mode).is_some());
+        }
+        let full = body.replace("87", r#"87,"media_rtt_ms":7,"protocol":"udp","loss_ppm":0,"kbps":251,"concealment_events":1,"target_buffer_ms":24,"requested_buffer_ms":20"#);
+        assert!(Report::parse(&full, "rtc256").is_some());
+        let fast = full.replace(r#""requested_buffer_ms":20"#, r#""requested_buffer_ms":10,"minimum_buffer_ms":12,"silent_concealed":21,"discarded_packets":1,"timer_late_ms":0,"page_hidden":false"#);
+        assert!(Report::parse(&fast, "rtc256").is_some());
+        assert!(Report::parse(&fast.replace("ms\":10,", "ms\":11,"), "rtc256").is_none());
+        assert!(Report::parse(&full.replace("udp", "example"), "rtc256").is_none());
+        assert!(Report::parse(&full.replace("ppm\":0", "ppm\":1000001"), "rtc256").is_none());
+        for mode in ["ima", "pcm", "pcm24", "flac", "rtc999"] {
+            assert!(Report::parse(body, mode).is_none());
+        }
+        for bad in [
+            body.replace("87", "-42"),
+            body.replace("87", r#"87,"url":"example""#),
+            body.replace("2000", r#"2000,"name":"example""#),
+            body.replace("2000", "0"),
+            body.to_string() + &" ".repeat(2048),
+        ] {
+            assert!(Report::parse(&bad, "rtc").is_none());
+        }
+    }
+}

@@ -1,0 +1,62 @@
+# Contributing to AnySpeaker
+
+For a bug report, include the computer OS, receiving device model, browser, playback mode and steps that reproduce the problem. Describe whether the browser can open the page and whether desktop audio returns after Stop. If reporting stutter, a few timing readings from the player are usually enough. Remove pairing links, QR codes, identifying details and private addresses before posting.
+
+## Project layout
+
+The [playback guide](GUIDE.md) covers user controls and diagnostics. The [protocol reference](PROTOCOL.md) describes packet formats, acknowledgements, codecs and audio routing.
+
+| Area | Where to start |
+| --- | --- |
+| Browser player | `src/player/index.html` and `style.css` define the page. `player.js` handles controls and the connection. `adaptive.js`, `playout.js` and `webrtc.js` handle playback. |
+| Shared Rust code | `src/player/mod.rs` embeds the player in both apps. `src/protocol.rs` defines commands, `src/flow.rs` handles packets and acknowledgements, and `src/report.rs` validates diagnostics. Both Linux builds use `src/route.rs` to restore audio. |
+| Linux GTK | `src/main.rs` starts the UI and private server. `src/session.rs` manages the listener, `src/session/` handles capture, diagnostics and the tray, and `src/media.rs` drives GStreamer. |
+| Portable desktop | `portable/src/server.rs` handles pairing and `server/session.rs` handles streaming. `capture.rs`, `audio.rs` and `rtc.rs` handle system audio, codecs and WebRTC. |
+| Tests | Rust tests live beside their modules. `tests/` holds browser, audio, firewall and installer checks. |
+| Distribution | `packaging/` builds and verifies downloads. Each platform has its own directory for installers and helpers. `tools/` rebuilds the icon set and Opus decoder. |
+
+Keep the two Cargo versions in sync. The GTK build uses `target/` and the portable build uses `portable/target/`. When adding files, check that the [source package](PACKAGING.md#build-from-source) includes them.
+
+## Local checks
+
+Install stable Rust with Clippy and rustfmt, plus Node.js 22 or newer. From the repository root, run
+
+```sh
+cargo fmt --manifest-path portable/Cargo.toml --check
+cargo clippy --manifest-path portable/Cargo.toml --locked --release --all-targets -- -D warnings
+cargo test --manifest-path portable/Cargo.toml --locked --release
+node tests/player.cjs
+node tests/playout.cjs
+```
+
+The [packaging guide](PACKAGING.md#checks-before-distribution) covers browser playback, installer checks and release builds.
+
+## Linux GTK checks
+
+The GTK build uses GTK 3, Cairo, libsoup 3, PipeWire with pipewire-pulse, GStreamer 1.22 or later with app, SDP, WebRTC, Opus, FLAC (flacenc), ADPCM, spectrum, volume, equalizer-10bands, PipeWire, PulseAudio and libnice plugins, plus GLib 2.72 or later, pactl, GNU timeout, ip, qrencode and zenity. No Python runtime is used by the app.
+
+Run these commands from the project directory with Rust and Node installed. For GStreamer 1.18–1.21, add `--no-default-features` to the Cargo commands to build without WebRTC media priority. If your WebRTC backend cannot restrict the interface and UDP port, use Adaptive playback.
+
+```bash
+cargo fmt --check
+cargo build --locked --release
+cargo test --locked --release
+cargo clippy --locked --release --all-targets -- -D warnings
+bash tests/signal.sh
+```
+
+To install the local GTK build, run `bash install.sh` from the repository root as your desktop user. It uses `target/release/anyspeaker` and does not start the app.
+
+The Rust tests include a pair of local WebRTC peers that negotiate ICE, send a left-only synthetic tone and verify 10 ms blocks and channel separation after decoding Opus at all three bitrate settings. This test uses the audiopanorama plugin. The browser simulations cover delayed delivery, missing capture time, clock interruptions, acknowledgements, RTT matching, WebRTC buffer adjustments, receiver reports, recovery from large backlogs, automatic fallback and cancellation. The signal tests use GStreamer, including capssetter, rawaudioparse and multifilesink, and the actual browser decoder. They check stereo separation and timing for the Opus decoder, compare FLAC against the original stereo samples and check that 24-bit low-order bits reach the Web Audio buffers at unity speed. These tests do not measure the latency or audibility of a physical speaker.
+
+Open [the offline Web Audio test](../tests/webaudio.html) in a desktop browser to check for missing or overlapping samples at buffer boundaries at 44.1 and 48 kHz. It plays no audible sound.
+
+Run `bash tests/desktop.sh` from a graphical desktop to run the additional integration test. It requires dbus-run-session, PipeWire, pipewire-pulse and WirePlumber with the policy profile. The script creates a separate audio server and a loopback WebSocket on a temporary port. It exercises both capture paths with FLAC and a very quiet 24-bit test tone, a second listener, priority on and off, opt-in TCP measurements, suppressed graphics, delayed and partial acknowledgements, heartbeat expiry and routing cleanup. A simulated Plasma tray checks registration, icon properties, activation, removal, retry suppression and manual restart. The test also sends a simulated browser report over a real WebSocket and checks consent, rate limiting and storage in a temporary state directory. The last case deliberately stalls a command, so a timeout warning for `isolated_test_output` is expected.
+
+## Artwork
+
+The [AnySpeaker wordmark](../assets/anyspeaker-wordmark.svg) uses Adwaita Sans Bold. The app renders the name as text for accessibility. To update the [square icon](../assets/anyspeaker.svg), edit its SVG and run `python3 tools/icons.py` before rebuilding and installing. Standard builds use the included PNG.
+
+## Pull requests
+
+Describe the change and the platforms you tested. Distinguish a compile check from playback on a real device. Changes to the player or audio route should cover Stop, reconnect, a second listener and the original desktop output after disconnect. Keep pairing on the private LAN and firewall changes opt-in.

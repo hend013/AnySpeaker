@@ -34,9 +34,19 @@ jobs:
           bash tests/install-linux.sh
           python3 packaging/build.py source
           python3 packaging/verify.py
+      - name: Check source ZIP against the checkout
+        shell: bash
+        run: |
+          diff -u <(git ls-files | sort) <(unzip -Z1 dist/*-source.zip | cut -d/ -f2- | sort)
       - name: Check Rust formatting
         run: |
           cargo fmt --check
           cargo fmt --manifest-path portable/Cargo.toml --check
+      - name: Cache portable test dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: portable
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test the portable desktop and phone protocol
         run: cargo test --manifest-path portable/Cargo.toml --locked

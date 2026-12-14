@@ -56,5 +56,5 @@ chmod +x "$XDG_RUNTIME_DIR/pactl"
 export PATH="$XDG_RUNTIME_DIR:$PATH"
 # Use the test's Plasma watcher even on a GNOME development machine.
 export XDG_CURRENT_DESKTOP=KDE
-timeout 30s cargo test --locked --release -- --ignored --exact session_test::desktop_session --nocapture
+timeout 30s cargo test --locked --release -- --ignored --exact session::tests::desktop_session --nocapture
 SCRIPT

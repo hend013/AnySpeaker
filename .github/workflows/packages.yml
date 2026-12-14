@@ -2,6 +2,11 @@ name: Build AnySpeaker downloads
 on:
   workflow_dispatch:
     inputs:
+      platform:
+        description: Test build platform (publishing always builds all three)
+        type: choice
+        default: all
+        options: [all, linux, windows, macos]
       publish:
         description: Publish the three verified downloads as a new GitHub Release from main
         type: boolean
@@ -13,20 +18,15 @@ permissions:
 jobs:
   package:
     name: ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ fromJSON('{"linux":"ubuntu-24.04","windows":"windows-2025","macos":"macos-15"}')[matrix.target] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: linux
-            runner: ubuntu-24.04
-          - target: windows
-            runner: windows-2025
-          - target: macos
-            runner: macos-15
+        target: >-
+          ${{ fromJSON((inputs.publish || inputs.platform == 'all') &&
+              '["linux","windows","macos"]' || format('["{0}"]', inputs.platform)) }}
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target/portable
       MACOSX_DEPLOYMENT_TARGET: '14.6'
     steps:
       - uses: actions/checkout@v6
@@ -50,13 +50,27 @@ jobs:
           if [[ "$RUNNER_OS" != Linux ]]; then
             echo "CARGO_BUILD_TARGET=$(rustc -vV | sed -n 's/^host: //p')" >> "$GITHUB_ENV"
           fi
-      - name: Test desktop and phone
+      - name: Check shared formatting and phone scripts once
+        if: runner.os == 'Linux' || (!inputs.publish && inputs.platform == matrix.target)
         run: |
+          cargo fmt --check
           cargo fmt --manifest-path portable/Cargo.toml --check
-          cargo clippy --manifest-path portable/Cargo.toml --release --locked --all-targets -- -D warnings
-          cargo test --manifest-path portable/Cargo.toml --release --locked
           node tests/player.cjs
           node tests/playout.cjs
+      - name: Cache native build dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            portable
+          key: ${{ matrix.target }}-release
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The codec interoperability test invokes Node on each native platform.
+      - name: Test desktop and audio codecs
+        run: |
+          cargo clippy --manifest-path portable/Cargo.toml --release --locked --all-targets -- -D warnings
+          cargo test --manifest-path portable/Cargo.toml --release --locked
       - name: Install Linux desktop build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -72,10 +86,10 @@ jobs:
         if: runner.os == 'Windows'
         run: ./tests/firewall.ps1
       - name: Build the native download
-        run: python packaging/build.py ${{ matrix.target }}
-      - name: Include portable sources
-        if: runner.os == 'Linux'
-        run: python packaging/build.py source
+        env:
+          PLATFORM: ${{ matrix.target }}
+        shell: bash
+        run: python packaging/build.py "$PLATFORM"
       - name: Check package contents and hashes
         run: python packaging/verify.py
       - name: Test Windows installation, upgrade and uninstall
@@ -84,7 +98,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: AnySpeaker-${{ matrix.target }}
-          path: dist/*
+          path: |
+            dist/AnySpeaker-*-linux-x64.tar.gz*
+            dist/AnySpeaker-*-macos-universal.dmg*
+            dist/AnySpeaker-*-windows-x64-setup.exe*
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7
 

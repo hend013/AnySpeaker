@@ -1,8 +1,8 @@
 // Linux socket statistics are sampled on the GTK thread. No packet capture,
 // external commands, endpoints or audio data are needed.
-use crate::Socket;
 use gio::prelude::*;
 use serde::Serialize;
+use soup::WebsocketConnection as Socket;
 use std::{
     os::fd::AsRawFd,
     sync::{

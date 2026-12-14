@@ -22,12 +22,11 @@ def create_dmg(dest: Path) -> Path:
     return image
 
 
-def _check_volume(volume: Path) -> None:
+def _check_volume(volume: Path, help_files) -> None:
     link = volume / "Applications"
     if not link.is_symlink() or os.readlink(link) != "/Applications":
         raise ValueError("Missing Applications shortcut")
-    for name in ("README.md", "GUIDE.md", "CONTRIBUTING.md", "FIREWALL.md",
-                 "PACKAGING.md", "LICENSE", "Third-party notices.txt", "opus-LICENSE.txt"):
+    for name in help_files:
         if not (volume / "Help" / name).is_file():
             raise ValueError(f"Missing Help/{name}")
     app = volume / "AnySpeaker.app"
@@ -44,7 +43,7 @@ def _check_volume(volume: Path) -> None:
     subprocess.run(["codesign", "--verify", "--strict", "--verbose=2", app], check=True)
 
 
-def verify_dmg(path: Path) -> None:
+def verify_dmg(path: Path, help_files) -> None:
     """Inspect the mounted, read-only image instead of the staging directory."""
     subprocess.run(["hdiutil", "verify", path], check=True)
     with tempfile.TemporaryDirectory() as temp:
@@ -55,6 +54,6 @@ def verify_dmg(path: Path) -> None:
             "-mountpoint", volume, path,
         ], check=True)
         try:
-            _check_volume(volume)
+            _check_volume(volume, help_files)
         finally:
             subprocess.run(["hdiutil", "detach", volume], check=True)

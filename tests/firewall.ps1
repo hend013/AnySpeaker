@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $null = New-Item -Type Directory -Path $fixture
 try {
-    Copy-Item (Join-Path $PSScriptRoot '../packaging/Firewall.ps1') $fixture
+    Copy-Item (Join-Path $PSScriptRoot '../packaging/windows/Firewall.ps1') $fixture
     $null = New-Item -Path (Join-Path $fixture 'AnySpeaker.exe') -ItemType File
     $helper = Join-Path $fixture 'Firewall.ps1'
     $created = [Collections.Generic.List[object]]::new()

@@ -1,9 +1,7 @@
 // Exercise the actual GStreamer encoder and the phone's JS decoder and scheduler.
 // Deliver the same stereo test signal in multiple packet formats.
 const fs=require('node:fs'),assert=require('node:assert/strict');
-const web=fs.readFileSync('src/player.html','utf8');
-const decode=Function(web.slice(web.indexOf('const steps='),web.indexOf('function acknowledge('))+'\nreturn decodeIMA;')();
-const Player=Function(fs.readFileSync('src/playout.js','utf8')+'\nreturn Playout;')();
+const { decodeIMA: decode, Playout: Player } = require('./player-source.cjs');
 const original=fs.readFileSync(process.argv[2]),compressed=fs.readFileSync(process.argv[3]);
 const size=Number(process.argv[4]),n=size-7;
 const video=size===512,quantum=video?512:1024,header=video?24:20;

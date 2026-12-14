@@ -1,10 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const html=fs.readFileSync('src/player.html','utf8');
-const js=html.split('<script>')[1].split('</script>')[0]
-  .replace('/* MUSIC */',()=>fs.readFileSync('src/music.js','utf8'))
-  .replace('/* WEBRTC */',()=>fs.readFileSync('src/webrtc.js','utf8'))
-  .replace('/* PLAYOUT */',()=>fs.readFileSync('src/playout.js','utf8'))
-  .replace('/* LOSSLESS */',()=>fs.readFileSync('src/lossless.js','utf8'));
+const { page, read } = require('./player-source.cjs');
+const html = page();
+const js = html.split('<script>')[1].split('</script>')[0];
 let socket,peer,beat,probe,draw,startTimes=[],clock=0,chartHeight=0,packets=0;
 const nodes={},timers=new Map(),listeners={};
 const brush={createLinearGradient(){return {addColorStop(){}}},clearRect(){},beginPath(){},moveTo(){},lineTo(x,y){chartHeight=Math.max(chartHeight,y-150)},stroke(){}};
@@ -30,7 +27,7 @@ const context={
    assert.equal(url,'opus.wasm?v=1');
    if(fetchMode==='fail')throw Error('unavailable');
    if(fetchMode==='wait')await new Promise(done=>{finishLoad=done});
-   return {ok:true,arrayBuffer:async()=>Uint8Array.from(fs.readFileSync('assets/opus.wasm')).buffer}
+   return {ok:true,arrayBuffer:async()=>Uint8Array.from(read('assets/opus.wasm')).buffer}
  },
  document:{querySelector:get,hidden:false,addEventListener(name,fn){listeners[name]=fn}},location:{host:'localhost:8090',pathname:'/mock/'},
  window:{AudioContext:class {

@@ -1,6 +1,7 @@
 /target/
 /portable/target/
 /dist/
+/.archive/
 /generated_images/
 __pycache__/
 .DS_Store

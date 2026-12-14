@@ -1,15 +1,9 @@
 // Feed the native portable encoder output to the same JS and WASM as a phone.
 const fs = require('node:fs');
-const path = require('node:path');
 const assert = require('node:assert/strict');
-const load = name => fs.readFileSync(path.join(__dirname, '..', name));
-const page = load('src/player.html').toString();
-const ima = page.slice(page.indexOf('const steps='), page.indexOf('function acknowledge('));
-const {decodeIMA, decodePCM24, FlacDecoder, MusicDecoder} = Function(
-  [ima, load('src/lossless.js'), load('src/music.js'),
-   'return {decodeIMA, decodePCM24, FlacDecoder, MusicDecoder}'].join('\n'))();
+const { read, decodeIMA, decodePCM24, FlacDecoder, MusicDecoder } = require('./player-source.cjs');
 const flac = new FlacDecoder();
-const music = new MusicDecoder(new WebAssembly.Module(load('assets/opus.wasm')));
+const music = new MusicDecoder(new WebAssembly.Module(read('assets/opus.wasm')));
 let count = 0;
 for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   const [mode, block, expected, binary] = JSON.parse(line);

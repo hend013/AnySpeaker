@@ -16,7 +16,7 @@ about: Report a reproducible problem with AnySpeaker
 **Setup**
 
 - AnySpeaker version and desktop OS
-- Phone model, OS and browser
+- Receiving device model, OS and browser
 - Transport, codec and buffer setting
 - Does the pairing page open?
 - Does the original desktop audio output work after Stop?

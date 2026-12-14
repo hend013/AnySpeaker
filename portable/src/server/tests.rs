@@ -1,5 +1,10 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+use tokio::time::timeout;
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{client::IntoClientRequest, Message as Msg},
@@ -78,7 +83,7 @@ async fn idle(control: &Control) {
 async fn create(capture: fn(Pipeline, &AtomicBool) -> Result<()>) -> (Control, String) {
     let control = Control::new();
     let socket = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let link = launch(socket, control.clone(), capture, protocol::page()).unwrap();
+    let link = launch(socket, control.clone(), capture, player::page()).unwrap();
     (control, link)
 }
 
@@ -240,7 +245,7 @@ const rtcProbe=setInterval(async()=>{
     }
 },200);
 </script>"#;
-    let page = protocol::page()
+    let page = player::page()
         + &probe
             .replace("REPORTER", &status.local_addr().unwrap().to_string())
             .replace("TCP_ONLY", if tcp_only { "true" } else { "false" });

@@ -6,8 +6,8 @@ import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from build import DIST, DOCUMENTATION, version
-from macos_dmg import verify_dmg
+from build import DIST, GNOME_FILES, HELP_FILES, NOTICES, source_files, version
+from macos.dmg import verify_dmg
 
 
 def require(condition, error):
@@ -37,7 +37,7 @@ def verify_archive(path):
             name = item.filename if zipped else item.name
             parts = PurePosixPath(name).parts
             require(parts and parts[0] == prefix and ".." not in parts, f"Invalid path {name}")
-            require(not {"generated_images", ".git", "cross-tools", "diagnostics.jsonl", "target",
+            require(not {".archive", "generated_images", ".git", "cross-tools", "diagnostics.jsonl", "target",
                          "__pycache__", ".env"}.intersection(parts), f"Local files in download {name}")
             if item.is_dir() if zipped else item.isdir():
                 continue
@@ -47,44 +47,37 @@ def verify_archive(path):
             files[key] = item
 
         def read(key):
+            require(key in files, f"Missing {key}")
             return archive.read(files[key]) if zipped else archive.extractfile(files[key]).read()
 
-        required = set(DOCUMENTATION)
         if prefix.endswith("-source"):
-            required |= {"Cargo.lock", "portable/Cargo.lock", "src/main.rs", "portable/src/main.rs",
-                         "Build for Mac.command", "assets/anyspeaker.icns", "assets/anyspeaker.ico",
-                         ".github/workflows/packages.yml", ".github/workflows/checks.yml",
-                         ".github/FUNDING.yml", "packaging/build.py", "packaging/verify.py",
-                         "packaging/Firewall.ps1", "packaging/firewall-linux.sh", "tests/firewall.ps1",
-                         "install.sh", "uninstall.sh", "tests/install-linux.sh", "packaging/windows.iss",
-                         "tests/windows-install.ps1", "packaging/macos_dmg.py", "packaging/release.md",
-                         "src/protocol.rs", "assets/opus.wasm"}
+            required = source_files()
+        elif prefix.endswith("-windows-x64"):
+            required = {*HELP_FILES, *NOTICES, "Firewall.ps1", "AnySpeaker.exe"}
+            verify_windows(read("AnySpeaker.exe"))
+        elif prefix.endswith("-linux-x64"):
+            support = (*HELP_FILES, *NOTICES, *GNOME_FILES, "assets/anyspeaker.png",
+                       "firewall-linux.sh", "anyspeaker-gtk")
+            required = {"support/" + name for name in support}
+            required.update(("anyspeaker", "install.sh", "uninstall.sh"))
+            for key in ("anyspeaker", "support/anyspeaker-gtk", "install.sh", "uninstall.sh"):
+                require(key in files, f"Missing Linux executable {key}")
+                require(files[key].mode & 0o111, f"Missing executable bit on {key}")
+                if not key.endswith(".sh"):
+                    binary = read(key)
+                    require(binary[:5] == b"\x7fELF\x02" and binary[18:20] == b"\x3e\0",
+                            f"Expected ELF x86-64 for {key}")
         else:
-            required |= {"Third-party notices.txt", "opus-LICENSE.txt"}
-            if prefix.endswith("-windows-x64"):
-                required |= {"Firewall.ps1"}
-                verify_windows(read("AnySpeaker.exe"))
-            elif prefix.endswith("-linux-x64"):
-                required |= {"firewall-linux.sh", "gnome/extension.js", "gnome/metadata.json",
-                             "assets/anyspeaker.png"}
-                required = {"support/" + name for name in required}
-                for key in ("anyspeaker", "support/anyspeaker-gtk", "install.sh", "uninstall.sh"):
-                    require(key in files, f"Missing Linux executable {key}")
-                    require(files[key].mode & 0o111, f"Missing executable bit on {key}")
-                    if not key.endswith(".sh"):
-                        binary = read(key)
-                        require(binary[:5] == b"\x7fELF\x02" and binary[18:20] == b"\x3e\0",
-                                f"Expected ELF x86-64 for {key}")
-            else:
-                raise ValueError("Unknown platform")
+            raise ValueError("Unknown platform")
         require(required <= files.keys(), f"Missing {required - files.keys()}")
+        require(files.keys() <= required, f"Unexpected files {files.keys() - required}")
 
 
 def verify(path):
     expected = Path(str(path) + ".sha256").read_text().split()
     require(expected == [hashlib.sha256(path.read_bytes()).hexdigest(), path.name], "Hash mismatch")
     if path.name.endswith("-macos-universal.dmg"):
-        verify_dmg(path)
+        verify_dmg(path, (*HELP_FILES, *NOTICES))
     elif path.name.endswith("-windows-x64-setup.exe"):
         verify_windows(path.read_bytes(), installer=True)
     else:

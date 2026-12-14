@@ -1,6 +1,6 @@
-// Bound audio already handed to libsoup, including TCP and browser queues.
+//! Bound audio in flight, including the TCP and browser queues.
 // The largest adaptive target is 2 s. Allow a further 250 ms for ACKs.
-use std::collections::VecDeque;
+use std::{collections::VecDeque, time::Instant};
 
 const MAX_FRAMES: u32 = 48 * 2250;
 const RESUME_FRAMES: u32 = 48 * 150;
@@ -44,7 +44,35 @@ impl Flow {
         std::mem::take(&mut self.request_ack)
     }
 
-    pub fn header(&mut self, pc_ms: u32, dispatch_ms: u32, count: u32) -> Option<[u32; 5]> {
+    // Both servers use the same little-endian header. Video sync adds the
+    // capture age in milliseconds, or a sentinel if the backend cannot measure it.
+    pub fn write_packet(
+        &mut self,
+        out: &mut Vec<u8>,
+        epoch: Instant,
+        captured: Instant,
+        frames: u32,
+        age_ms: Option<u32>,
+        payload: &[u8],
+    ) -> bool {
+        let pc_ms = captured.saturating_duration_since(epoch).as_millis() as u32;
+        let dispatch_ms = captured.elapsed().as_millis().min(u32::MAX as u128) as u32;
+        out.clear();
+        let Some(header) = self.header(pc_ms, dispatch_ms, frames) else {
+            return false;
+        };
+        out.reserve(24 + payload.len());
+        for word in header {
+            out.extend_from_slice(&word.to_le_bytes());
+        }
+        if self.video {
+            out.extend_from_slice(&age_ms.unwrap_or(u32::MAX).to_le_bytes());
+        }
+        out.extend_from_slice(payload);
+        true
+    }
+
+    fn header(&mut self, pc_ms: u32, dispatch_ms: u32, count: u32) -> Option<[u32; 5]> {
         let seq = self.next;
         self.next = seq.wrapping_add(1);
         // Video sync ACKs roughly every 40 ms. Limit the amount of stale
@@ -81,6 +109,32 @@ impl Flow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adaptive_wire_format() {
+        let mut packet = vec![0; 1024];
+        for (video, age, expected) in [
+            (false, Some(7), None),
+            (true, Some(7), Some(7u32)),
+            (true, None, Some(u32::MAX)),
+        ] {
+            let mut flow = Flow::new(video);
+            let now = Instant::now();
+            assert!(flow.write_packet(&mut packet, now, now, 480, age, &[1, 2]));
+            // Dispatch time depends on the OS. Check the other four header fields.
+            assert_eq!(&packet[..4], &[0; 4]);
+            assert_eq!(&packet[8..20], &[0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0]);
+            let offset = if let Some(value) = expected {
+                assert_eq!(&packet[20..24], &value.to_le_bytes());
+                24
+            } else {
+                20
+            };
+            assert_eq!(&packet[offset..], &[1, 2]);
+            assert!(!flow.write_packet(&mut packet, now, now, MAX_FRAMES + 1, age, &[3]));
+            assert!(packet.is_empty());
+        }
+    }
 
     #[test]
     fn slow_receiver_returns_to_live_edge() {

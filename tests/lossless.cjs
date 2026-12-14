@@ -2,9 +2,7 @@
 // samples exactly, including separate channels, side channels and low bits.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
-const {FlacDecoder,decodePCM24,Playout}=Function(
-  fs.readFileSync('src/lossless.js','utf8')+'\n'+fs.readFileSync('src/playout.js','utf8')+
-  '\nreturn {FlacDecoder,decodePCM24,Playout}')();
+const { FlacDecoder, decodePCM24, Playout } = require('./player-source.cjs');
 const folder=process.argv[2],input=path.join(folder,'samples.raw');
 const blocks=168,raw=Buffer.alloc(blocks*4096);
 let seed=123;

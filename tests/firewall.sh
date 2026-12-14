@@ -19,7 +19,7 @@ exit 1
 SCRIPT
 chmod +x "$temp/"*
 export PATH="$temp:$PATH"
-out=$(bash packaging/firewall-linux.sh 192.168.1.9)
+out=$(bash packaging/linux/firewall-linux.sh 192.168.1.9)
 for proto in tcp udp; do
     grep -q "allow in on wlan0 proto $proto from 192.168.1.9 to 192.168.1.8 port 8090" <<<"$out"
     grep -q "protocol=\"$proto\" accept' --timeout=1h" <<<"$out"
@@ -27,7 +27,7 @@ done
 grep -q 'sudo ufw delete' <<<"$out"
 grep -q -- '--zone=home --remove-rich-rule' <<<"$out"
 reject() {
-    if bash packaging/firewall-linux.sh "$1" >/dev/null 2>&1; then
+    if bash packaging/linux/firewall-linux.sh "$1" >/dev/null 2>&1; then
         echo "Unexpected firewall preview for $1" >&2
         exit 1
     fi

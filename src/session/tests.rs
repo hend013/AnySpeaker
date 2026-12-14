@@ -1,6 +1,10 @@
 use super::*;
+use crate::{brand, run, serve, ui};
 use glib::translate::IntoGlib;
+use gtk::prelude::*;
+use soup::prelude::ServerExt;
 use soup::prelude::{SessionExt, SessionExtManual};
+use std::net::Ipv4Addr;
 
 fn find_stop_button(widget: &gtk::Widget) -> Option<gtk::Button> {
     if widget.widget_name() == "stop-stream" {
@@ -103,8 +107,8 @@ fn desktop_session() {
         // As for the page and icons, always send a version parameter.
         // soup3 0.5.0 expects a non-null query table in the handler.
         for (file, expected) in [
-            ("opus.wasm", include_bytes!("../assets/opus.wasm").as_slice()),
-            ("opus-LICENSE.txt", include_bytes!("../assets/opus-LICENSE.txt").as_slice()),
+            ("opus.wasm", include_bytes!("../../assets/opus.wasm").as_slice()),
+            ("opus-LICENSE.txt", include_bytes!("../../assets/opus-LICENSE.txt").as_slice()),
         ] {
             let endpoint = format!("http://127.0.0.1:{}/test/{file}?v=1", server.uris()[0].port());
             let request = soup::Message::new("GET", &endpoint).unwrap();
@@ -164,22 +168,22 @@ fn desktop_session() {
             let mut ages = Vec::new();
             let mut times = Vec::new();
             until(|| {
-                let _ = poll_session(&state);
+                let _ = poll(&state);
                 for (kind, b) in rx.try_iter() {
                     if kind == soup::WebsocketDataType::Binary.into_glib() {
                         if *mode == "ima" {
                             assert_eq!(b.len(), 1044);
                         }
-                        let count = if let Some((codec, true, _)) = playback(mode) {
+                        let count = if let Some((codec, true, _)) = protocol::playback(mode) {
                             assert_eq!(b.len(), if codec == "music" { 264 } else { 536 });
                             if codec == "music" {
                                 assert_eq!(b[24] & 4, 4, "expected coupled stereo Opus");
                             }
                             ages.push(u32::from_le_bytes(b[20..24].try_into().unwrap()));
                             times.push(u32::from_le_bytes(b[..4].try_into().unwrap()));
-                            media::sample_frames(codec, &b[24..]).unwrap()
+                            protocol::sample_frames(codec, &b[24..]).unwrap()
                         } else {
-                            media::sample_frames(mode, &b[20..]).unwrap()
+                            protocol::sample_frames(mode, &b[20..]).unwrap()
                         };
                         if received == 0 {
                             let flight = u32::from_le_bytes(b[12..16].try_into().unwrap());
@@ -300,7 +304,7 @@ fn desktop_session() {
                 .await
                 .unwrap();
                 until(|| {
-                    let _ = poll_session(&state);
+                    let _ = poll(&state);
                     rx_for_player.try_iter().any(|(_, b)| b == b"stopped")
                 })
                 .await;
@@ -397,7 +401,7 @@ fn desktop_session() {
             let mut polls = 0;
             until(|| {
                 polls += 1;
-                let _ = poll_session(&state);
+                let _ = poll(&state);
                 state.borrow().active.is_none()
             })
             .await;

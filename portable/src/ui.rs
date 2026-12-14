@@ -1,4 +1,8 @@
-use crate::{server::Control, Result, ICON, TITLE};
+use crate::{
+    player::{ICON, PAIRING_HINT},
+    server::Control,
+    Result, TITLE,
+};
 use eframe::egui::{self, Button, Color32, Pos2, Rect, RichText, Stroke, Vec2};
 use qrcode::{Color, QrCode};
 use std::time::{Duration, Instant};
@@ -148,9 +152,9 @@ impl eframe::App for Window {
                         }
                         ui.add_space(15.);
                         let hint = if active {
-                            "Use your phone to adjust playback."
+                            "Use the browser to adjust playback."
                         } else {
-                            "Scan the code with your phone and tap Play."
+                            PAIRING_HINT
                         };
                         ui.label(RichText::new(hint).size(14.).color(MUTED));
                         ui.add_space(14.);

@@ -28,7 +28,7 @@ try {
             throw 'Missing or incorrect Settings uninstall entry'
         }
         foreach ($file in @('AnySpeaker.exe', 'LICENSE', 'opus-LICENSE.txt', 'Third-party notices.txt',
-                             'Firewall.ps1', 'FIREWALL.md', 'README.md', 'unins000.exe')) {
+                             'Firewall.ps1', 'docs\FIREWALL.md', 'docs\GUIDE.md', 'docs\sync.html', 'unins000.exe')) {
             if (!(Test-Path -LiteralPath (Join-Path $app $file) -PathType Leaf)) { throw "Missing $file" }
         }
         $shell = New-Object -ComObject WScript.Shell

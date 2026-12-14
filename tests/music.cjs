@@ -1,18 +1,17 @@
 // Exercise GStreamer's stereo Opus packets with the exact phone decoder.
-const fs=require('node:fs'), assert=require('node:assert/strict');
-const {execFileSync}=require('node:child_process');
-const Decoder=Function(fs.readFileSync('src/music.js','utf8')+'\nreturn MusicDecoder')();
-const moduleBytes=fs.readFileSync('assets/opus.wasm');
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { MusicDecoder, read } = require('./player-source.cjs');
+const moduleBytes = read('assets/opus.wasm');
 const compiled=new WebAssembly.Module(moduleBytes);
 assert.deepEqual(WebAssembly.Module.imports(compiled),[]);
-const decoder=new Decoder(compiled);
-const spec=fs.readFileSync('src/media.rs','utf8').match(/"music" => "(opusenc [^"]+)"/)[1];
+const decoder=new MusicDecoder(compiled);
+const spec = read('src/media/music.gst').toString('utf8').trim();
 // The two mono test generators have no position metadata. Assign FL/FR
 // so opusenc receives the same channel map as the desktop monitor.
 const wire=execFileSync('gst-launch-1.0',('-q interleave name=s ! '+
   'capssetter caps=audio/x-raw,channel-mask=(bitmask)0x3 ! audioconvert ! '+
-  'audio/x-raw,format=S16LE,layout=interleaved,rate=48000,channels=2,channel-mask=(bitmask)0x3 ! '+spec+
-  'fdsink fd=1 '+[440,997].map((hz,ch)=>
+  'audio/x-raw,format=S16LE,layout=interleaved,rate=48000,channels=2,channel-mask=(bitmask)0x3 ! '+spec+' ! fdsink fd=1 '+[440,997].map((hz,ch)=>
   'audiotestsrc wave=sine volume=0.5 freq='+hz+' samplesperbuffer=480 num-buffers=500 ! '+
   'audio/x-raw,rate=48000,channels=1 ! queue ! s.sink_'+ch).join(' ')).trim().split(/\s+/));
 assert.equal(wire.length%240,0);

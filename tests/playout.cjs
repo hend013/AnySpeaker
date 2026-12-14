@@ -1,6 +1,6 @@
 // Deterministic dual-clock simulation, including work done within a contiguous audio source.
-const fs=require('node:fs'),assert=require('node:assert/strict');
-const Playout=Function(fs.readFileSync("src/playout.js","utf8")+"\nreturn Playout")();
+const assert = require('node:assert/strict');
+const { Playout } = require('./player-source.cjs');
 function run({name,duration=44,period=4,stall=0,drift=0,profile=125,n=1017,hz=48000,freezeAt=0,pauseAt=0,sourcePause=0,workerStall=false,repeatPause=false,once=false,arrivals={},timerMs=0,delayStep=0}){
  let end=0,holes=0,overlap=0,played=0,span=n/48000,high=0,alive=[],before=0;
  let allocations=0;

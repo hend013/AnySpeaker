@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run from Finder or Terminal on a Mac with the Xcode command line tools and Rust.
 set -euo pipefail
-cd "$(dirname "$0")"
+cd -- "$(dirname -- "$0")/../.."
 export PATH="$HOME/.cargo/bin:$PATH"
 if [[ "$(uname -s)" != Darwin ]]; then
     echo "Build the universal Mac app on a Mac."

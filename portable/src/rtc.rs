@@ -103,12 +103,19 @@ impl Peer {
                 Output::Event(_) => continue,
             };
             let input = tokio::select! {
-                _=tokio::time::sleep_until(deadline.into())=>Input::Timeout(Instant::now()),
-                received=self.socket.recv_from(&mut buf)=>{
-                    let (n,source)=received.map_err(|e|e.to_string())?;
-                    if source.ip()!=self.remote {continue;}
-                    let Ok(contents)=buf[..n].try_into() else {continue};
-                    Input::Receive(Instant::now(),Receive{proto:Protocol::Udp,source,destination:self.local,contents})
+                _ = tokio::time::sleep_until(deadline.into()) => Input::Timeout(Instant::now()),
+                received = self.socket.recv_from(&mut buf) => {
+                    let (n, source) = received.map_err(|e| e.to_string())?;
+                    if source.ip() != self.remote {
+                        continue;
+                    }
+                    let Ok(contents) = buf[..n].try_into() else { continue };
+                    Input::Receive(Instant::now(), Receive {
+                        proto: Protocol::Udp,
+                        source,
+                        destination: self.local,
+                        contents,
+                    })
                 }
             };
             self.rtc.handle_input(input).map_err(|e| e.to_string())?;

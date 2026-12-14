@@ -27,7 +27,7 @@ if ($Action -eq "Remove") {
 }
 $program = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "AnySpeaker.exe")).Path
 if (!$Phone -or !$InterfaceAlias -or [WildcardPattern]::ContainsWildcardCharacters($InterfaceAlias)) {
-    throw "Specify the Wi-Fi or Ethernet interface name and the phone's IPv4 address."
+    throw "Specify the Wi-Fi or Ethernet interface name and the receiving device's IPv4 address."
 }
 $profile = @(Get-NetConnectionProfile | Where-Object InterfaceAlias -eq $InterfaceAlias)
 if ($profile.Count -ne 1 -or $profile[0].NetworkCategory -ne "Private") {
@@ -35,7 +35,7 @@ if ($profile.Count -ne 1 -or $profile[0].NetworkCategory -ne "Private") {
 }
 if ($Phone -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' -or
     $Phone -notmatch '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' -or ([ipaddress]$Phone).ToString() -ne $Phone) {
-    throw "Supply your phone's private Wi-Fi IPv4 address."
+    throw "Supply the receiving device's private IPv4 address."
 }
 function Test-PhoneSubnet($Address) {
     $prefix = $Address.PrefixLength
