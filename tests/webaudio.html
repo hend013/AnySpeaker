@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Offline Web Audio continuity check</title>
+<pre id="result">Rendering…</pre>
+<script src="../src/playout.js"></script>
+<script>
+// Render the actual buffer sources offline. A steady signal exposes even
+// one missing or overlapping sample at a partial buffer boundary.
+async function check(n,hz){
+ const o=new OfflineAudioContext(2,hz*2,hz);
+ const ctx={state:'running',sampleRate:hz,currentTime:0,destination:o.destination,
+  createBuffer:(...args)=>o.createBuffer(...args),createBufferSource:()=>o.createBufferSource()};
+ const player=new Playout(ctx,48),samples=new Int16Array(n*2);
+ for(let i=0;i<n;i++){samples[2*i]=8192;samples[2*i+1]=-16384;}
+ for(let i=0;i<Math.floor(48000/n);i++){
+   const t=i*n/48000;
+   ctx.currentTime=t;
+   player.push(samples,Math.round(1000*t),0,t*1000,10);
+ }
+ const b=await o.startRendering();
+ const l=b.getChannelData(0),r=b.getChannelData(1);
+ let bad=0;
+ for(let i=Math.floor(hz*.08);i<hz*.95;i++){
+  if(l[i]!==.25||r[i]!==-.5)bad++;
+ }
+ return {n,hz,bad};
+}
+(async()=>{
+ const result=document.querySelector('pre');
+ const data=[];
+ for(const n of [480,505,256]){
+  for(const hz of [48000,44100]){
+   data.push(await check(n,hz));
+   result.textContent=JSON.stringify(data);
+  }
+ }
+ result.textContent=(data.every(r=>r.bad===0)?'PASS':'FAIL')+' '+JSON.stringify(data);
+})().catch(e=>document.querySelector('pre').textContent=e);
+</script>

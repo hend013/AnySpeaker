@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>AnySpeaker desktop to handheld audio</title>
+  <rect x="2" y="2" width="124" height="124" rx="23" fill="#242321"/>
+  <g fill="none" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#f58243" d="M18 62 C27 59 31 41 42 44 S59 73 79 74 M81 79 C95 61 97 80 109 82"/>
+    <g stroke="#f4eee2">
+      <path d="M74 79 H25 Q18 79 18 72 V36 Q18 29 25 29 H86 Q93 29 93 36 V52 H83 Q75 52 75 60 V64"/>
+      <path d="M47 79 L46 87 H57 L56 79 M40 87 H63"/>
+      <rect x="80" y="57" width="30" height="43" rx="6"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AnySpeaker · Sync check</title>
+<style>
+* { box-sizing: border-box }
+body { background: #141516; color: #f5f5f4; min-height: 95vh; display: grid; place-items: center; font: 16px/1.5 system-ui }
+main { width: min(90vw, 35rem); padding: 1.5rem }
+h1 { font-size: 1.6rem; margin: .3rem 0 }
+small { font-size: 1.2rem; font-weight: 750; letter-spacing: -.048em }
+output { color: #ebeced; font-weight: 600 }
+p { color: #b7b9bb }
+#track { position: relative; margin: 4rem 1rem; height: 2px; background: #66696c }
+#track::before, #dot { content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%) }
+#track::before { background: #f5f5f4; width: 3px; height: 5rem; border-radius: 2px }
+#dot { left: 0; background: #ebeced; width: 1.4rem; height: 1.4rem; border-radius: 50% }
+label { display: flex; justify-content: space-between }
+input, button { width: 100%; margin: 1rem 0; accent-color: #ebeced }
+button { font: inherit; font-weight: 650; color: #141516; background: #ebeced; border: 0; border-radius: .8rem; padding: .8rem; cursor: pointer }
+</style>
+<main>
+<small>AnySpeaker</small>
+<h1>Check audio sync</h1>
+<p>Stream to your phone, then start this test on your PC. Listen for a tick as the dot crosses the line.</p>
+<div id="track" aria-hidden="true"><div id="dot"></div></div>
+<label for="advance">Play the tick earlier by <output id="value" for="advance">0 ms</output></label>
+<input id="advance" type="range" min="0" max="300" value="0" step="5">
+<button id="toggle">Start sync check</button>
+<p>If the tick sounds late, move the slider right until it lines up. This changes only the test. Use the result as a starting point if your video player can advance its audio.</p>
+</main>
+<script>
+const button=document.querySelector('#toggle'), dot=document.querySelector('#dot');
+const slider=document.querySelector('#advance'), value=document.querySelector('#value');
+let context, frame;
+slider.oninput=()=>{value.value=slider.value+' ms'};
+function stop(){
+  cancelAnimationFrame(frame);
+  if(context)context.close();
+  context=null;
+  dot.style.left='0%';
+  button.textContent='Start sync check';
+}
+button.onclick=async()=>{
+  if(context)return stop();
+  const ctx=context=new AudioContext({latencyHint:'interactive'});
+  button.textContent='Stop';
+  await ctx.resume();
+  if(ctx!==context)return;
+  // Cross the centre once a second. Schedule each tick in advance so
+  // rendering a late display frame never delays audio scheduling.
+  const first=ctx.currentTime+.5;
+  let next=first;
+  function draw(now){
+    if(ctx!==context)return;
+    const stamp=ctx.getOutputTimestamp?.();
+    const time=stamp?.performanceTime ?
+      stamp.contextTime+(now-stamp.performanceTime)/1000 : ctx.currentTime;
+    dot.style.left=(50+50*Math.sin(Math.PI*(time-first)))+'%';
+    const advance=Number(slider.value)/1000;
+    if(next-advance<ctx.currentTime)next+=Math.ceil(ctx.currentTime-next+advance);
+    if(next-ctx.currentTime<.45){
+      const at=next-advance;
+      const osc=ctx.createOscillator(), gain=ctx.createGain();
+      osc.frequency.value=960;
+      gain.gain.setValueAtTime(0,at);
+      gain.gain.linearRampToValueAtTime(.12,at+.002);
+      gain.gain.exponentialRampToValueAtTime(.0001,at+.040);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(at);
+      osc.stop(at+.045);
+      next+=1;
+    }
+    frame=requestAnimationFrame(draw);
+  }
+  frame=requestAnimationFrame(draw);
+};
+document.onvisibilitychange=()=>{if(document.hidden)stop()};
+</script>
+</html>

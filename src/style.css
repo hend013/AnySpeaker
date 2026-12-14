@@ -1,0 +1,49 @@
+@define-color canvas #242321;
+@define-color ink #f4eee2;
+@define-color muted #c7bdb0;
+@define-color accent #f58243;
+@define-color divider #49443f;
+@define-color surface #34312e;
+
+#anyspeaker, #anyspeaker-header { background: @canvas; color: @ink; }
+#anyspeaker-header { box-shadow: none; border-bottom: 1px solid @divider; }
+#anyspeaker-header button { color: @ink; }
+#anyspeaker-header #wordmark {
+    font-family: "Adwaita Sans", "Inter", sans-serif;
+    font-size: 21px;
+    font-weight: 700;
+    color: @ink;
+}
+#anyspeaker label { color: @muted; font-size: 14px; }
+#anyspeaker #status { font-size: 21px; font-weight: 700; color: @ink; }
+#anyspeaker #details { font-size: 13px; font-weight: 600; color: @muted; }
+#anyspeaker #tcp-stats { color: @muted; font-size: 13px; }
+#anyspeaker #qr { padding: 8px; background: white; border-radius: 15px; }
+#anyspeaker button {
+    border: 0;
+    background: @surface;
+    color: @ink;
+    border-radius: 11px;
+    padding: 11px 15px;
+    box-shadow: none;
+    text-shadow: none;
+}
+#anyspeaker button label { color: inherit; font-weight: 600; }
+#anyspeaker button:hover { background: #45413c; }
+#anyspeaker #copy-link, #anyspeaker check:checked {
+    background: @accent;
+    color: @canvas;
+    border-color: @accent;
+}
+#anyspeaker #copy-link:hover { background: #ffa56f; }
+#anyspeaker #stop-stream { background: #d9b99f; color: @canvas; min-width: 64px; }
+#anyspeaker #stop-stream:hover { background: #eacbb3; }
+#anyspeaker #stop-stream:disabled { background: @surface; color: #a69c91; }
+#anyspeaker checkbutton:disabled label { color: #a69c91; }
+#anyspeaker-header button.titlebutton {
+    min-height: 28px;
+    min-width: 28px;
+    padding: 0;
+    margin: 6px 1px;
+    border-radius: 50%;
+}

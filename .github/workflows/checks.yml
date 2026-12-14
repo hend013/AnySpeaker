@@ -1,0 +1,41 @@
+name: Check AnySpeaker
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Validate player, firewall previews and source package
+        run: |
+          node tests/player.cjs
+          node tests/playout.cjs
+          bash tests/firewall.sh
+          python3 packaging/build.py source
+          python3 packaging/verify.py
+      - name: Check Rust formatting
+        run: |
+          cargo fmt --check
+          cargo fmt --manifest-path portable/Cargo.toml --check
+      - name: Test the portable desktop and phone protocol
+        run: cargo test --manifest-path portable/Cargo.toml --locked
