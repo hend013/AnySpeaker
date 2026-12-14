@@ -10,4 +10,4 @@ fi
 xcrun --sdk macosx --show-sdk-path >/dev/null
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 python3 packaging/build.py macos
-echo "Your universal AnySpeaker app is in the zip inside dist."
+echo "Open the DMG in dist, drag AnySpeaker into Applications, then launch it from there."

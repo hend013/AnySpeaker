@@ -1,26 +1,115 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
-for tool in ip qrencode pactl timeout gst-inspect-1.0; do
-    command -v "$tool" >/dev/null || { echo "Missing $tool"; exit 1; }
-done
-for plugin in pipewiresrc pulsesrc appsink spectrum volume equalizer-10bands opusenc rtpopuspay adpcmenc flacenc webrtcbin nicesrc nicesink; do
-    gst-inspect-1.0 "$plugin" >/dev/null || { echo "Missing GStreamer plugin $plugin"; exit 1; }
-done
+
+fail() {
+    echo "$1" >&2
+    if [[ $start == true && ! -t 2 && -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
+        if command -v zenity >/dev/null; then
+            zenity --error --no-markup --title AnySpeaker --text "$1" || true
+        elif command -v kdialog >/dev/null; then
+            kdialog --title AnySpeaker --error "$1" || true
+        fi
+    fi
+    exit 1
+}
+
+# The download includes two ready-to-run builds. A source checkout only
+# installs the GTK binary built by the developer and never starts it.
+support=.
+gtk=target/release/anyspeaker
+start=false
+if [[ -d support ]]; then
+    support=support
+    gtk=support/anyspeaker-gtk
+    start=true
+fi
+case "$*" in
+    '') ;;
+    --no-start) start=false ;;
+    -h|--help) echo 'Run bash install.sh [--no-start] to install for your account.'; exit ;;
+    *) fail 'Run bash install.sh or bash install.sh --no-start.' ;;
+esac
+(( EUID != 0 )) || fail "Run the installer as your desktop user without sudo."
+[[ -f uninstall.sh ]] || fail "Keep uninstall.sh next to install.sh."
+if [[ $support != . ]]; then
+    [[ -x ./anyspeaker && -f "$support/assets/anyspeaker.png" &&
+       -f "$support/gnome/extension.js" && -f "$support/gnome/metadata.json" ]] ||
+        fail "Extract the entire AnySpeaker archive before installing."
+fi
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 state="${XDG_STATE_HOME:-$HOME/.local/state}"
+[[ $HOME == /* && $data == /* && $state == /* ]] || fail 'Use absolute paths for your home, data and state folders.'
 bin="$HOME/.local/bin/anyspeaker"
 apps="$data/applications"
 icons="$data/icons/hicolor"
 launcher="$apps/anyspeaker.desktop"
-mkdir -p "$apps" "$(dirname "$bin")"
+receipt="$data/anyspeaker/installed.sha256"
+for exe in /proc/[0-9]*/exe; do
+    if [[ "$exe" -ef "$bin" || "$exe" -ef ./anyspeaker ]]; then
+        fail "Close AnySpeaker to restore your audio, then run the installer again."
+    fi
+done
+command -v pactl >/dev/null || fail 'Install the PulseAudio tools (pactl and parec) and run the installer again.'
+command -v timeout >/dev/null || fail 'Install GNU coreutils and run the installer again.'
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+
+prepare_gtk() {
+    local tool plugin
+    [[ -x $gtk ]] || { echo "Missing $gtk. Build the app or download the Linux archive."; return 1; }
+    for tool in ip qrencode gst-inspect-1.0; do
+        command -v "$tool" >/dev/null || { echo "Missing $tool"; return 1; }
+    done
+    for plugin in pipewiresrc pulsesrc appsink spectrum volume equalizer-10bands opusenc rtpopuspay adpcmenc flacenc webrtcbin nicesrc nicesink; do
+        gst-inspect-1.0 "$plugin" >/dev/null || { echo "Missing GStreamer plugin $plugin"; return 1; }
+    done
+    "$gtk" --install-icons "$stage/icons"
+}
+
+binary=$gtk
+sizes=(16 24 32 48 64 96 128 256 512)
+if ! prepare_gtk; then
+    [[ $support != . ]] || fail 'Check the Linux build instructions in GUIDE.md.'
+    command -v parec >/dev/null || fail 'Install the PulseAudio tools (pactl and parec) and run the installer again.'
+    echo "Installing the portable build with desktop shortcuts. GTK integration is unavailable."
+    binary=./anyspeaker
+    sizes=(512)
+    install -Dm644 "$support/assets/anyspeaker.png" "$stage/icons/512x512/apps/anyspeaker.png"
+fi
+
+# Only the fixed set of files managed by the installer can be uninstalled.
+# Keep checksums from earlier installs for optional icons and GNOME files.
+mkdir -p "$apps" "$(dirname "$bin")" "$data/anyspeaker"
+if [[ -f $receipt && ! -L $receipt ]]; then
+    cp -- "$receipt" "$stage/installed"
+fi
+put() {
+    local temp
+    mkdir -p "$(dirname "$3")"
+    temp=$(mktemp "$3.XXXXXX")
+    install -m "$1" "$2" "$temp"
+    mv -T -- "$temp" "$3"
+    sha256sum -- "$3" >> "$stage/installed"
+}
+
+desktop_exec() {
+    local command=$1
+    # Quote the executable for the Exec parser, then the desktop file parser.
+    command=${command//\\/\\\\}
+    command=${command//\"/\\\"}
+    command=${command//\$/\\\$}
+    command=${command//\`/\\\`}
+    command=${command//\\/\\\\}
+    printf '"%s"' "${command//%/%%}"
+}
 
 desktop_entry() {
     cat <<EOF
 [Desktop Entry]
 Type=Application
 Name=$1
-Exec="$HOME/.local/bin/$2"
+Exec=$(desktop_exec "$HOME/.local/bin/$2")
 Icon=$icons/512x512/apps/$2.png
 StartupWMClass=$2
 Terminal=false
@@ -29,15 +118,28 @@ Keywords=Rust;Audio;Phone;Stream;
 EOF
 }
 
-target/release/anyspeaker --install-icons "$icons"
-install -m755 target/release/anyspeaker "$bin.new"
-mv -T -- "$bin.new" "$bin"
-entry=$(mktemp "$apps/.anyspeaker.XXXXXX")
-trap 'rm -f -- "$entry"' EXIT
-desktop_entry AnySpeaker anyspeaker > "$entry"
-chmod 644 "$entry"
-mv -T -- "$entry" "$launcher"
-trap - EXIT
+desktop_entry AnySpeaker anyspeaker > "$stage/launcher"
+terminal=true
+if command -v zenity >/dev/null || command -v kdialog >/dev/null; then
+    terminal=false
+fi
+cat > "$stage/uninstaller" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Uninstall AnySpeaker
+Exec=$(desktop_exec "$bin-uninstall")
+Icon=edit-delete
+Terminal=$terminal
+Categories=Settings;
+EOF
+for size in "${sizes[@]}"; do
+    icon="${size}x${size}/apps/anyspeaker.png"
+    put 644 "$stage/icons/$icon" "$icons/$icon"
+done
+put 755 "$binary" "$bin"
+put 755 uninstall.sh "$bin-uninstall"
+put 644 "$stage/launcher" "$launcher"
+put 644 "$stage/uninstaller" "$apps/anyspeaker-uninstall.desktop"
 
 # Upgrade earlier installations. Only retire recognised files, leaving
 # customised launchers, binaries and artwork intact.
@@ -86,12 +188,15 @@ fi
 if command -v update-desktop-database >/dev/null; then
     update-desktop-database "$apps" || echo "Launcher cache refresh skipped"
 fi
-if [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* ]]; then
+if [[ $binary == "$gtk" && ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* &&
+      ! -L "$data/gnome-shell/extensions/anyspeaker@anyspeaker.local" ]]; then
     uuid=anyspeaker@anyspeaker.local
     extension="$data/gnome-shell/extensions/$uuid"
     first_install=false
     [[ -e "$extension/metadata.json" ]] || first_install=true
-    install -Dm644 -t "$extension" gnome/extension.js gnome/metadata.json assets/anyspeaker.png
+    put 644 "$support/gnome/extension.js" "$extension/extension.js"
+    put 644 "$support/gnome/metadata.json" "$extension/metadata.json"
+    put 644 "$support/assets/anyspeaker.png" "$extension/anyspeaker.png"
 
     old_uuid="$old@$old.local"
     previous="$data/gnome-shell/extensions/$old_uuid"
@@ -132,4 +237,9 @@ if [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* ]]; then
         fi
     fi
 fi
-echo 'Installed. Press Super and search for AnySpeaker.'
+sort -u "$stage/installed" > "$stage/receipt"
+mv -T -- "$stage/receipt" "$receipt"
+echo 'Installed. Find AnySpeaker or Uninstall AnySpeaker in your applications menu.'
+if [[ $start == true && -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
+    (cd -- "$HOME" && exec nohup "$bin") </dev/null >/dev/null 2>&1 &
+fi

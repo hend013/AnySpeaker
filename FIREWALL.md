@@ -15,16 +15,17 @@ The app binds to a private IPv4 address. The UDP listener runs only during WebRT
 
 Use a trusted **Private** network. If Windows prompts for access, avoid granting access on Public networks. The packaged PowerShell helper can create narrower rules for one executable, interface, local IPv4 address and phone. Use it only if existing access is insufficient. An existing block rule or managed policy can still take precedence.
 
-Extract the ZIP to its final location. In PowerShell in that folder, inspect the current network profiles and app rules. Substitute your phone’s Wi-Fi IPv4 address and exact interface name in the preview.
+In PowerShell, open the installed app folder and inspect the current network profiles and app rules. For an older portable ZIP, use its extracted folder instead. Substitute your phone’s Wi-Fi IPv4 address and exact interface name in the preview.
 
 ```powershell
+Set-Location "$env:LOCALAPPDATA\Programs\AnySpeaker"
 .\Firewall.ps1
 .\Firewall.ps1 -Action Allow -InterfaceAlias "Wi-Fi" -Phone 192.168.1.42 -WebRTC -WhatIf
 ```
 
-Check that the reported local address matches the host in your QR link. To apply, run the second command without `-WhatIf` in an administrator PowerShell window. Omit `-WebRTC` for TCP alone. To undo rules created by this helper, run `.\Firewall.ps1 -Action Remove` as administrator. Remove and recreate them if either IP or the program location changes. The app itself runs as a regular user.
+Check that the reported local address matches the host in your QR link. To apply, run the Allow command without `-WhatIf` in an administrator PowerShell window. Omit `-WebRTC` for TCP alone. Before uninstalling, undo any rules created by this helper. Run `.\Firewall.ps1 -Action Remove` as administrator. Remove and recreate them if either IP or the program location changes. The app itself runs as a regular user.
 
-If local script policy prevents the helper from running, use Windows Defender Firewall with Advanced Security. Create a **Custom** inbound allow rule for the extracted AnySpeaker.exe, Private profile only, local TCP port 8090, local address matching your pairing link, remote address matching your phone. Repeat for UDP 8090 only if needed. Delete only the rules you created when finished. See [Microsoft’s firewall rule parameters](https://learn.microsoft.com/en-us/powershell/module/netsecurity/new-netfirewallrule).
+If local script policy prevents the helper from running, use Windows Defender Firewall with Advanced Security. Create a **Custom** inbound allow rule for the installed AnySpeaker.exe, Private profile only, local TCP port 8090, local address matching your pairing link, remote address matching your phone. Repeat for UDP 8090 only if needed. Delete only the rules you created when finished. See [Microsoft’s firewall rule parameters](https://learn.microsoft.com/en-us/powershell/module/netsecurity/new-netfirewallrule).
 
 ## macOS
 
@@ -34,10 +35,10 @@ If incoming connections are blocked, open **System Settings → Network → Fire
 
 ## Linux
 
-Use the firewall already managing your machine. For UFW or firewalld run the included helper with the phone’s Wi-Fi IPv4 address, as an ordinary user.
+Use the firewall already managing your machine. From the extracted Linux folder, users of UFW or firewalld can run the included helper with the phone’s Wi-Fi IPv4 address, as an ordinary user.
 
 ```bash
-bash firewall-linux.sh 192.168.1.42
+bash support/firewall-linux.sh 192.168.1.42
 ```
 
 The helper reads the local routing table and **only prints commands**. In the source tree it lives in `packaging/`. Verify the interface and computer address match the private pairing link. Use only the section for your active firewall. Skip rules that already exist. Copy the relevant Add command only if needed and save its matching Undo command. If TCP 8090 already works, only consider the optional UDP rule.

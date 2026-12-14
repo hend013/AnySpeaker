@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Exercise the download and source installer without a real app, audio or session bus.
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+temp=$(mktemp -d)
+trap 'rm -rf -- "$temp"' EXIT
+export HOME="$temp/home with spaces" XDG_DATA_HOME="$temp/my data" XDG_STATE_HOME="$temp/my state"
+export DISPLAY=:99999 WAYLAND_DISPLAY= DBUS_SESSION_BUS_ADDRESS="unix:path=$temp/no-bus"
+export GSETTINGS_BACKEND=memory XDG_CURRENT_DESKTOP=GNOME
+export PATH="$temp/tools:$PATH" LOG="$temp/actions"
+bundle="$temp/Extracted app"
+apps="$XDG_DATA_HOME/applications"
+extension="$XDG_DATA_HOME/gnome-shell/extensions/anyspeaker@anyspeaker.local"
+icons="$XDG_DATA_HOME/icons/hicolor"
+bin="$HOME/.local/bin/anyspeaker"
+mkdir -p "$temp/tools" "$bundle/support/assets" "$XDG_STATE_HOME/iphone-live" "$apps"
+cp install.sh uninstall.sh "$bundle/"
+cp assets/anyspeaker.png "$bundle/support/assets/"
+cp -r gnome "$bundle/support/"
+echo 'retain me' > "$XDG_STATE_HOME/iphone-live/report"
+echo 'custom shortcut' > "$apps/iphone-live.desktop"
+echo 'unrelated' > "$apps/other.desktop"
+for tool in ip pactl parec qrencode update-desktop-database gtk-update-icon-cache; do
+    ln -s /bin/true "$temp/tools/$tool"
+done
+cat > "$temp/tools/gst-inspect-1.0" <<'TOOL'
+#!/bin/bash
+[[ $1 != "${MISSING_PLUGIN:-}" ]]
+TOOL
+cat > "$temp/tools/gjs" <<'TOOL'
+#!/bin/bash
+echo "gjs" >> "$LOG"
+TOOL
+cat > "$temp/tools/zenity" <<'TOOL'
+#!/bin/bash
+echo "$1" >> "$LOG"
+[[ $1 != --question || ${ANSWER:-} == yes ]]
+TOOL
+cat > "$bundle/support/anyspeaker-gtk" <<'TOOL'
+#!/bin/bash
+set -eu
+if [[ ${1:-} == --install-icons ]]; then
+    for size in 16 24 32 48 64 96 128 256 512; do
+        dir="$2/${size}x${size}/apps"
+        mkdir -p "$dir"
+        echo "icon $size" > "$dir/anyspeaker.png"
+    done
+else
+    echo "started GTK" >> "$LOG"
+fi
+TOOL
+cat > "$bundle/anyspeaker" <<'TOOL'
+#!/bin/bash
+echo "started portable" >> "$LOG"
+TOOL
+chmod +x "$temp/tools/"{gjs,zenity,gst-inspect-1.0} "$bundle/support/anyspeaker-gtk" "$bundle/anyspeaker"
+wait_for_start() {
+    for _ in {1..100}; do
+        if grep -q "^started $1$" "$LOG"; then return; fi
+        sleep 0.025
+    done
+    echo "App failed to start" >&2
+    exit 1
+}
+
+"$bundle/install.sh"
+wait_for_start GTK
+cmp "$bin" "$bundle/support/anyspeaker-gtk"
+cmp "$bin-uninstall" uninstall.sh
+cmp "$extension/extension.js" gnome/extension.js
+grep -Fqx "Exec=\"$bin\"" "$apps/anyspeaker.desktop"
+grep -Fqx "Exec=\"$bin-uninstall\"" "$apps/anyspeaker-uninstall.desktop"
+if command -v desktop-file-validate >/dev/null; then
+    desktop-file-validate "$apps/anyspeaker.desktop" "$apps/anyspeaker-uninstall.desktop"
+fi
+[[ -f $icons/16x16/apps/anyspeaker.png && -f $icons/512x512/apps/anyspeaker.png ]]
+"$bundle/install.sh" --no-start
+[[ $(grep -c '^started' "$LOG") == 1 && $(grep -c '^gjs$' "$LOG") == 1 ]]
+"$bin-uninstall" </dev/null
+[[ -x $bin ]]
+grep -q '^--question$' "$LOG"
+
+# Menu uninstall still works after the extracted folder has moved.
+mv "$bundle" "$temp/moved"
+ANSWER=yes "$bin-uninstall" </dev/null
+[[ ! -e $bin && ! -e $bin-uninstall && ! -d $extension ]]
+[[ ! -e $apps/anyspeaker.desktop && ! -e $apps/anyspeaker-uninstall.desktop ]]
+[[ ! -e $icons/16x16/apps/anyspeaker.png && ! -e $icons/512x512/apps/anyspeaker.png ]]
+[[ $(grep -c '^gjs$' "$LOG") == 2 ]]
+grep -q 'retain me' "$XDG_STATE_HOME/anyspeaker/report"
+grep -q 'custom shortcut' "$apps/iphone-live.desktop"
+grep -q 'unrelated' "$apps/other.desktop"
+
+# Missing GTK features should still produce a working shortcut and an uninstall.
+bundle="$temp/moved"
+MISSING_PLUGIN=webrtcbin "$bundle/install.sh"
+wait_for_start portable
+cmp "$bin" "$bundle/anyspeaker"
+[[ ! -e $extension && -e $icons/512x512/apps/anyspeaker.png ]]
+echo 'custom launcher' > "$apps/anyspeaker.desktop"
+ln -sf "$apps/other.desktop" "$icons/512x512/apps/anyspeaker.png"
+"$bundle/uninstall.sh" --yes
+"$bundle/uninstall.sh" --yes
+[[ ! -e $bin && -L $icons/512x512/apps/anyspeaker.png ]]
+grep -q 'custom launcher' "$apps/anyspeaker.desktop"
+grep -q 'unrelated' "$apps/other.desktop"
+
+# A source-tree installation still targets GTK and does not open the app.
+export HOME="$temp/source user" XDG_CURRENT_DESKTOP=KDE
+unset XDG_DATA_HOME XDG_STATE_HOME DISPLAY
+mv "$bundle/support" "$bundle/source"
+mkdir -p "$bundle/target/release"
+mv "$bundle/source/anyspeaker-gtk" "$bundle/target/release/anyspeaker"
+"$bundle/install.sh"
+cmp "$HOME/.local/bin/anyspeaker" "$bundle/target/release/anyspeaker"
+[[ $(grep -c '^started' "$LOG") == 2 ]]
+printf 'n\n' | "$bundle/uninstall.sh"
+[[ -x $HOME/.local/bin/anyspeaker ]]
+printf 'yes\n' | "$bundle/uninstall.sh"
+[[ ! -e $HOME/.local/bin/anyspeaker && ! -e $HOME/.local/share/applications/anyspeaker.desktop ]]
+echo 'Linux installer, automatic start, upgrades, fallback and uninstall passed.'

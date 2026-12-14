@@ -4,13 +4,17 @@ For a first connection, follow the [quick start](README.md#quick-start). The pho
 
 ## Linux
 
-Extract the Linux x64 archive and run `./anyspeaker` for portable playback. The same download includes an optional GTK installer for desktop shortcuts, GNOME and KDE integration, PipeWire controls and Wi-Fi priority. The desktop integration instructions below apply to that installation.
+Download the [Linux x64 archive](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.tar.gz), extract it and run **install.sh** in the extracted folder. If your file manager opens it as text, open a terminal in that folder and run `bash install.sh`. Use your desktop account without sudo. The app opens automatically after installation. Scan the QR code and tap **Play**.
 
-### Optional desktop installation
+The installer chooses the integrated GTK app when its dependencies are available. Otherwise it installs the portable app with the same launcher. Both use the phone player described below. For a one-off session, run `./anyspeaker` directly without installing.
 
-Close any older copy of the app, then run `bash install.sh` from this folder without sudo. Open **AnySpeaker** on the PC, scan the new QR code with your phone and tap **Play**. On GNOME, sign out and back in once after installing AnySpeaker for the first time to load the top bar button.
+### Desktop installation and removal
 
-The installer copies `target/release/anyspeaker` to `~/.local/bin/anyspeaker` and creates the `anyspeaker.desktop` launcher. It installs nine sizes of the charcoal desktop-to-handheld icon with a burnt-orange waveform and refreshes the icon cache. The launcher uses the 512 px icon. The desktop and phone headers show the **AnySpeaker** wordmark on its own. The tray, browser tab and touch icon use the same waveform icon.
+Find **AnySpeaker** in the applications menu. The GTK app includes GNOME and KDE integration, PipeWire controls and Wi-Fi priority. On GNOME, sign out and back in once after first installing it to load the top bar button.
+
+To update, quit AnySpeaker and run the new installer. Use `bash install.sh --no-start` to keep it closed. In a source checkout, `bash install.sh` installs the existing GTK build from `target/release/anyspeaker` without starting it. The installed app lives at `~/.local/bin/anyspeaker`.
+
+To uninstall, quit the app, open **Uninstall AnySpeaker** and confirm. You can also run `~/.local/bin/anyspeaker-uninstall` or `bash uninstall.sh` in the extracted folder. You can delete the download at any time. For installations older than 1.12, run the new installer once to add the uninstaller. It removes the installed app, launchers, icons and GNOME extension while preserving modified files and saved diagnostics. [Firewall exceptions](FIREWALL.md) remain under your control.
 
 When upgrading, the installer replaces recognised older launchers and carries over the GNOME button setting. It leaves customised legacy files in place. If the new diagnostics folder does not exist, the installer moves the previous folder to `$XDG_STATE_HOME/anyspeaker/`. If both folders exist, it keeps them separate.
 

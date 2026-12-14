@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build private test downloads. Nothing gets installed or published."""
+"""Build AnySpeaker downloads in dist without installing or publishing them."""
 import argparse
 import hashlib
 import json
@@ -13,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from macos_dmg import create_dmg
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
@@ -45,8 +46,7 @@ def version():
 
 
 def compile_app(manifest, triple):
-    # Keep the established GTK installer layout intact. The portable crate has
-    # its own target directory, even though both packages are named anyspeaker.
+    # The two crates share a name, so they need separate target directories.
     folder = ROOT / "target"
     cmd = ["cargo", "build", "--manifest-path", manifest, "--release", "--locked"]
     if manifest == PORTABLE:
@@ -152,13 +152,14 @@ def copy_files(dest, files):
 
 def source_tree(dest):
     files = ["Cargo.toml", "Cargo.lock", "portable/Cargo.toml", "portable/Cargo.lock",
-             "portable/build.rs", "install.sh", "Build for Mac.command",
+             "portable/build.rs", "install.sh", "uninstall.sh", "Build for Mac.command",
              *DOCUMENTATION, ".gitignore", ".gitattributes", ".github/FUNDING.yml",
              ".github/pull_request_template.md"]
     for glob in ["src/*.rs", "src/*.js", "src/*.html", "src/*.css", "portable/src/*.rs",
                  "tests/*.sh", "tests/*.ps1", "tests/*.html", "tests/*.cjs", "tools/*.sh", "tools/*.c", "packaging/*.sh", "packaging/*.ps1",
                  "assets/anyspeaker*.*", "assets/opus.wasm", "assets/opus-LICENSE.txt",
-                 "gnome/extension.js", "gnome/metadata.json", "packaging/*.py",
+                 "gnome/extension.js", "gnome/metadata.json", "packaging/*.py", "packaging/*.iss",
+                 "packaging/*.md",
                  ".github/ISSUE_TEMPLATE/*.md", ".github/workflows/*.yml"]:
         files.extend(p.relative_to(ROOT) for p in ROOT.glob(glob))
     copy_files(dest, files)
@@ -170,13 +171,16 @@ def archive(folder, linux):
     if linux:
         with tarfile.open(path, "w:gz") as out:
             out.add(folder, arcname=folder.name)
-    elif sys.platform == "darwin" and (folder / "AnySpeaker.app").exists():
-        run("ditto", "-c", "-k", "--keepParent", folder, path)
     else:
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as out:
             for file in sorted(folder.rglob("*")):
                 if file.is_file():
                     out.write(file, file.relative_to(folder.parent))
+    return path
+
+
+def save_download(path):
+    filename = path.name
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     path.replace(DIST / filename)
     (DIST / (filename + ".sha256")).write_text(f"{digest}  {filename}\n", encoding="ascii")
@@ -185,13 +189,24 @@ def archive(folder, linux):
 
 def linux_bundle(dest):
     shutil.copy2(compile_app(PORTABLE, LINUX), dest / "anyspeaker")
-    # install.sh expects the GTK executable in the same place as a source build.
-    binary = compile_app(GTK, LINUX)
-    (dest / "target/release").mkdir(parents=True)
-    shutil.copy2(binary, dest / "target/release/anyspeaker")
-    copy_files(dest, ("install.sh", "gnome/extension.js", "gnome/metadata.json"))
-    shutil.copy2(ROOT / "packaging/firewall-linux.sh", dest)
-    notices(dest, LINUX, PORTABLE, GTK)
+    copy_files(dest, ("install.sh", "uninstall.sh"))
+    support = dest / "support"
+    shutil.copy2(compile_app(GTK, LINUX), support / "anyspeaker-gtk")
+    copy_files(support, ("gnome/extension.js", "gnome/metadata.json"))
+    shutil.copy2(ROOT / "packaging/firewall-linux.sh", support)
+    notices(support, LINUX, PORTABLE, GTK)
+
+
+def windows_setup(dest, ver):
+    iscc = shutil.which("ISCC.exe")
+    if not iscc:
+        iscc = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
+        if not iscc.is_file():
+            raise SystemExit("Install Inno Setup 6.3 or newer to build the Windows installer.")
+    installer = dest.parent / (dest.name + "-setup.exe")
+    run(iscc, "/Qp", f"/DAppVersion={ver}", f"/DPayload={dest}",
+        f"/O{dest.parent}", f"/F{installer.stem}", ROOT / "packaging/windows.iss")
+    return installer
 
 
 def build(target):
@@ -200,6 +215,8 @@ def build(target):
              "macos": "macos-universal", "linux": "linux-x64", "source": "source"}
     if target == "linux" and (sys.platform != "linux" or platform.machine() != "x86_64"):
         raise SystemExit("Use an x86-64 Linux host for the Linux packages.")
+    if target == "windows" and sys.platform != "win32":
+        raise SystemExit("Build the installer on Windows. Use windows-gnu for a portable ZIP.")
     DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DIST) as temp:
         dest = Path(temp) / f"AnySpeaker-{ver}-{names[target]}"
@@ -208,11 +225,14 @@ def build(target):
             source_tree(dest)
         else:
             # Keep documentation and its linked offline checks usable after extraction.
-            copy_files(dest, (*DOCUMENTATION, "assets/anyspeaker.png", "assets/anyspeaker.svg",
+            docs = dest / "support" if target == "linux" else dest
+            copy_files(docs, (*DOCUMENTATION, "assets/anyspeaker.png", "assets/anyspeaker.svg",
                               "assets/anyspeaker-wordmark.svg", "assets/opus-LICENSE.txt",
                               "tests/sync.html", "tests/webaudio.html", "src/playout.js"))
             if target == "macos":
                 mac_app(dest, ver)
+                save_download(create_dmg(dest))
+                return
             elif target == "linux":
                 linux_bundle(dest)
             else:
@@ -220,7 +240,10 @@ def build(target):
                 shutil.copy2(compile_app(PORTABLE, triple), dest / "AnySpeaker.exe")
                 shutil.copy2(ROOT / "packaging/Firewall.ps1", dest)
                 notices(dest, triple, PORTABLE)
-        archive(dest, target == "linux")
+                if target == "windows":
+                    save_download(windows_setup(dest, ver))
+                    return
+        save_download(archive(dest, target == "linux"))
 
 
 if __name__ == "__main__":

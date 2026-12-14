@@ -31,6 +31,7 @@ jobs:
           node tests/player.cjs
           node tests/playout.cjs
           bash tests/firewall.sh
+          bash tests/install-linux.sh
           python3 packaging/build.py source
           python3 packaging/verify.py
       - name: Check Rust formatting
