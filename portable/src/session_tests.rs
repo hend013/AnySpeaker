@@ -132,13 +132,13 @@ async fn rtc_offers_are_private_and_send_only() {
         let Msg::Text(sdp) = next(&mut ws).await else {
             panic!("Expected SDP")
         };
-        assert!(
-            sdp.contains("m=audio")
-                && sdp.contains("a=sendonly")
-                && sdp.to_lowercase().contains("opus/48000/2")
-        );
         let port = link.split('/').nth(2).unwrap().split(':').nth(1).unwrap();
         let check = |sdp: &str| {
+            assert!(
+                sdp.contains("m=audio")
+                    && sdp.contains("a=sendonly")
+                    && sdp.to_lowercase().contains("opus/48000/2")
+            );
             let candidates: Vec<_> = sdp
                 .lines()
                 .filter(|line| line.starts_with("a=candidate:"))
@@ -152,9 +152,18 @@ async fn rtc_offers_are_private_and_send_only() {
         };
         check(&sdp);
         ws.send(Msg::Text("resync".into())).await.unwrap();
-        let Msg::Text(new_offer) = next(&mut ws).await else {
-            panic!("Missing new offer")
-        };
+        // Spectrum frames can already be queued when the client asks to resync.
+        let new_offer = timeout(Duration::from_secs(5), async {
+            loop {
+                match next(&mut ws).await {
+                    Msg::Text(frame) if frame.starts_with("viz:") => continue,
+                    Msg::Text(offer) => break offer,
+                    _ => panic!("Expected a new SDP offer"),
+                }
+            }
+        })
+        .await
+        .expect("Missing new offer");
         check(&new_offer);
         ws.close(None).await.unwrap();
         idle(&control).await;
