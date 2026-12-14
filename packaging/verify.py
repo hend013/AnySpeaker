@@ -95,6 +95,17 @@ def verify_linux_app(prefix):
     require((prefix / formats.ICON).read_bytes().startswith(b"\x89PNG"), "Invalid icon")
 
 
+def verify_flatpak_context(values):
+    context = {key: set(value.rstrip(";").split(";")) for key, value in values.items()}
+    # Flatpak 1.14 on Ubuntu 24.04 writes both flags for --socket=fallback-x11.
+    # The fallback flag takes precedence. Never accept x11 by itself.
+    if "fallback-x11" in context.get("sockets", set()):
+        context["sockets"].discard("x11")
+    require(context == {"shared": {"ipc", "network"}, "devices": {"dri"},
+                        "sockets": {"fallback-x11", "wayland", "pulseaudio"}},
+            f"Unexpected Flatpak permissions: {dict(values)}")
+
+
 def verify_flatpak(path, temp):
     repo, tree = temp / "repo", temp / "tree"
     ref = f"app/{formats.APP_ID}/x86_64/stable"
@@ -107,9 +118,7 @@ def verify_flatpak(path, temp):
     app = metadata["Application"]
     require(app["name"] == formats.APP_ID and app["command"] == "anyspeaker" and
             app["runtime"] == f"{formats.RUNTIME}/x86_64/{formats.BRANCH}", "Wrong Flatpak runtime or entry point")
-    context = {key: set(value.rstrip(";").split(";")) for key, value in metadata["Context"].items()}
-    require(context == {"shared": {"ipc", "network"}, "devices": {"dri"},
-                        "sockets": {"fallback-x11", "wayland", "pulseaudio"}}, "Unexpected Flatpak permissions")
+    verify_flatpak_context(metadata["Context"])
     require(set(metadata.sections()) == {"Application", "Context", "Session Bus Policy"} and
             dict(metadata["Session Bus Policy"]) == {formats.TRAY: "talk", formats.WINDOW: "own"},
             "Unexpected Flatpak bus access")
