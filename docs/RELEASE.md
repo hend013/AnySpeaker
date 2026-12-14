@@ -1,8 +1,12 @@
-## What’s new in AnySpeaker 1.14.1
+## What’s new in AnySpeaker 1.14.2
 
-**Flatpak now switches audio to your phone.** Tap **Play** to move sound from your computer’s default output to the paired device. Tap **Stop** or disconnect to bring it back. This works like the Linux archive and AppImage and uses the existing Flatpak audio permission.
+**Switch presets while listening.** Tap **Auto**, **Video**, **Music** or **Smooth** and playback resumes after a short pause. You can also change Speaker EQ or advanced playback settings without tapping Play again.
 
-To update from 1.14.0, quit AnySpeaker, download the new Flatpak and run `flatpak install --user --reinstall ./AnySpeaker-linux-x64.flatpak`.
+- The player shows which computer is sending audio.
+- Playback stats are hidden by default. Turn on **Settings → Show playback stats** on your phone to see them under the computer name. Showing stats leaves diagnostic sharing off unless you enable it separately.
+- Click the version at the bottom of the desktop **Settings** menu to open AnySpeaker on GitHub.
+
+After updating, open AnySpeaker on your computer and scan the new QR code to load the updated player.
 
 ## Choose your computer
 

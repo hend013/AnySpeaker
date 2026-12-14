@@ -89,8 +89,6 @@ Tap the gear at the top right to turn on **Show playback stats** or open **Advan
 
 **“Not Secure” beside the address** is expected when you open AnySpeaker’s HTTP link. Your computer sends the player page directly to your phone. WebRTC encrypts the audio stream, but the page that sets it up still uses HTTP.
 
-**If you see a certificate error or “This Connection Is Not Private”, don’t bypass it.** Close the tab and scan the current QR code on your own computer. AnySpeaker’s link starts with `http://` and uses port `8090`. If the warning persists, leave the page closed. AnySpeaker won’t ask you to sign in or install a certificate.
-
 </details>
 
 <details>
