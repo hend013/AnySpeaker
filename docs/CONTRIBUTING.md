@@ -57,6 +57,8 @@ The Rust tests include a pair of local WebRTC peers that negotiate ICE, send a l
 
 Open [the offline Web Audio test](../tests/webaudio.html) in a desktop browser to check for missing or overlapping samples at buffer boundaries at 44.1 and 48 kHz. It plays no audible sound.
 
+Run `bash tests/desktop.sh --portable` with `pacat` installed to check that a running stream moves to AnySpeaker and returns on Stop and disconnect. The test runs both with and without the Flatpak app ID. Test inside the packaged sandbox as well when changing Flatpak routing.
+
 Run `bash tests/desktop.sh` from a graphical desktop to run the additional integration test. It requires dbus-run-session, PipeWire, pipewire-pulse and WirePlumber with the policy profile. The script creates a separate audio server and a loopback WebSocket on a temporary port. It exercises both capture paths with FLAC and a very quiet 24-bit test tone, a second listener, priority on and off, opt-in TCP measurements, suppressed graphics, delayed and partial acknowledgements, heartbeat expiry and routing cleanup. A simulated Plasma tray checks that the icon registers before pairing, presents the same window both idle and streaming, leaves the connection open on click and stays registered until exit. The desktop Stop button tests cover retry suppression and manual restart. The test also sends a simulated browser report over a real WebSocket and checks consent, rate limiting and storage in a temporary state directory. The last case deliberately stalls a command, so a timeout warning for `isolated_test_output` is expected.
 
 ## Artwork

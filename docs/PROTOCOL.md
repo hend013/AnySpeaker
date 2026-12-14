@@ -2,7 +2,7 @@
 
 ## Linux routing
 
-The Flatpak uses `parec --device @DEFAULT_MONITOR@` to mirror the desktop output. PipeWire can deny a sandboxed client permission to change the default sink. This mode leaves the output untouched and never selects a microphone. The routing steps below apply to the archive and AppImage.
+The archive, AppImage and Flatpak use the same temporary output. Flatpak sets `media.category=Manager` only for the `pactl` commands that manage audio routing. The recorder reads the temporary output’s monitor. If the audio server denies routing, AnySpeaker stops and cleans up the temporary output.
 
 The desktop selects a temporary virtual output and moves currently playing streams from the old default. A missing heartbeat starts cleanup after about nine seconds. The desktop stays responsive and reserves the listener slot until cleanup finishes. Each pactl command has a 1.5 second deadline followed by a 250 ms grace period. If routing fails, hover over **Check PC audio** for details and check the default output in the PC mixer. Both visualisers show the same live spectrum measured before compression, so the display can lead the sound by the buffered duration.
 

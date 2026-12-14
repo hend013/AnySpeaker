@@ -1,8 +1,8 @@
-## What’s new in AnySpeaker 1.14.0
+## What’s new in AnySpeaker 1.14.1
 
-- Choose **AppImage** to switch audio to your phone without installing AnySpeaker, or **Flatpak** to hear the same audio on your computer and phone. Both downloads are for Linux x64.
-- The Linux desktop installer now adds one launcher. Upgrading removes the old **Uninstall AnySpeaker** shortcut. To uninstall from the GTK app, open **Settings → Uninstall AnySpeaker**.
-- The setup guide covers Windows, Mac and Linux and explains what stays on your local network during playback.
+**Flatpak now switches audio to your phone.** Tap **Play** to move sound from your computer’s default output to the paired device. Tap **Stop** or disconnect to bring it back. This works like the Linux archive and AppImage and uses the existing Flatpak audio permission.
+
+To update from 1.14.0, quit AnySpeaker, download the new Flatpak and run `flatpak install --user --reinstall ./AnySpeaker-linux-x64.flatpak`.
 
 ## Choose your computer
 
@@ -12,7 +12,7 @@ AnySpeaker runs on **Windows, Mac and Linux**. Pairing and playback work entirel
 - **Mac** — Open **AnySpeaker-macos-universal.dmg**, drag **AnySpeaker** to **Applications**, then open it there. Requires macOS 14.6 or later on Apple silicon or Intel.
 - **Linux x64** — Extract **AnySpeaker-linux-x64.tar.gz**. Run **install.sh** in the extracted folder to install and open the app. In a terminal, use `bash install.sh`. For portable use, run `./anyspeaker`.
 - **Linux AppImage** — Run `chmod +x AnySpeaker-linux-x64.AppImage` and open the file. Requires `pactl` and `parec`. Like the archive, it switches audio to the phone.
-- **Linux Flatpak** — Run `flatpak install --user ./AnySpeaker-linux-x64.flatpak` and open AnySpeaker from the applications menu. This version plays audio on both devices.
+- **Linux Flatpak** — Run `flatpak install --user ./AnySpeaker-linux-x64.flatpak` and open AnySpeaker from the applications menu. Audio switches to your phone until you stop or disconnect.
 
 You can listen on any device with speakers, a web browser and a way to scan QR codes. Connect both devices to the same trusted network, scan the QR code and select **Play** in the browser. Keep the link private. On Mac, allow local network and system audio access when prompted.
 

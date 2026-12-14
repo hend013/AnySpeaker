@@ -67,14 +67,7 @@ pub fn run(mut pipeline: Pipeline, stop: &AtomicBool) -> Result<()> {
         time::Duration,
     };
     let mut warnings = Vec::new();
-    // PipeWire can deny set-default-sink to sandboxed clients. Read only the
-    // output monitor there, leaving the host's default and streams untouched.
-    let route = if crate::is_flatpak() {
-        None
-    } else {
-        Some(crate::route::Route::new(&mut warnings, true)?)
-    };
-    let monitor = route.as_ref().map(crate::route::Route::monitor);
+    let route = crate::route::Route::new(&mut warnings, true)?;
     let mut child = Command::new("parec")
         .args([
             "--raw",
@@ -83,7 +76,7 @@ pub fn run(mut pipeline: Pipeline, stop: &AtomicBool) -> Result<()> {
             "--channels=2",
             "--latency-msec=10",
             "--device",
-            monitor.as_deref().unwrap_or("@DEFAULT_MONITOR@"),
+            &route.monitor(),
         ])
         .stdout(Stdio::piped())
         .spawn()

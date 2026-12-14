@@ -53,7 +53,7 @@ flatpak run io.github.hend013.AnySpeaker
 
 The first install may ask to download the Freedesktop runtime from Flathub. AnySpeaker itself comes from the downloaded bundle. Open it from the applications menu after installation.
 
-Flatpak mirrors your default audio output. You’ll hear both the computer and phone. To change the output you’re sharing, stop playback, select the new default output and tap **Play** again. For phone-only playback, use the archive or AppImage.
+When you tap **Play**, Flatpak switches audio from your computer’s default output to your phone. Stopping or disconnecting restores the previous output. If your system blocks audio routing, AnySpeaker reports the error and stops. You can use the Linux archive or AppImage on systems that restrict Flatpak audio controls.
 
 To update, close AnySpeaker and install the new bundle with `flatpak install --user --reinstall ./AnySpeaker-linux-x64.flatpak`. To remove it, run `flatpak uninstall --user io.github.hend013.AnySpeaker`.
 
@@ -81,7 +81,7 @@ When upgrading, the installer replaces recognised older launchers and carries ov
 
 ### Stopping a stream from the desktop
 
-Click **Stop** in the desktop window to end playback. The archive and AppImage restore your previous PC output. Flatpak leaves it in place. The window stays open and the private link still works. Select **Play** in the browser to resume without scanning the QR code again.
+Click **Stop** in the desktop window to end playback. All Linux versions restore your previous output. The window stays open and the private link still works. Select **Play** in the browser to resume without scanning the QR code again.
 
 Use **−** to minimise the desktop window while audio keeps playing. The desktop pauses its animation until the window is restored. The browser can still display the spectrum. Use **×** in the title bar to stop any active stream and exit the app.
 

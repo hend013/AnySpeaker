@@ -41,6 +41,17 @@ pactl load-module module-null-sink sink_name=isolated_test_output rate=48000 cha
 pactl set-default-sink isolated_test_output
 if [[ ${ANYSPEAKER_TEST_PORTABLE:-} == 1 ]]; then
     timeout 15s cargo test --manifest-path portable/Cargo.toml --locked --release -- --ignored --exact tray::tests::linux_activation --nocapture
+    # Keep a separate playback client alive across pairing, Stop and disconnect.
+    node -e '
+        const data = Buffer.alloc(48000 * 2 * 60);
+        for (let i = 0; i < data.length / 2; i++) {
+            data.writeInt16LE(Math.round(512 * Math.sin(i * 2 * Math.PI * 440 / 48000)), 2 * i);
+        }
+        process.stdout.write(data);
+    ' > "$XDG_RUNTIME_DIR/tone.pcm"
+    pacat --playback --raw --rate=48000 --format=s16le --channels=1 < "$XDG_RUNTIME_DIR/tone.pcm" &
+    pids+=("$!")
+    for i in {1..80}; do [[ -n $(pactl list short sink-inputs) ]] && break; sleep .05; done
     timeout 30s cargo test --manifest-path portable/Cargo.toml --locked --release -- --ignored --exact server::tests::portable_pipewire --nocapture
     FLATPAK_ID=io.github.hend013.AnySpeaker timeout 30s cargo test --manifest-path portable/Cargo.toml --locked --release -- --ignored --exact server::tests::portable_pipewire --nocapture
     exit

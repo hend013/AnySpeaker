@@ -5,7 +5,13 @@ use std::{
 };
 
 fn pulse(args: &[&str]) -> Result<String> {
-    let out = Command::new("timeout")
+    let mut command = Command::new("timeout");
+    // WirePlumber distinguishes Flatpak audio managers from ordinary players.
+    // Only pactl manages the route. Leave the recorder's permissions unchanged.
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        command.env("PULSE_PROP", "media.category=Manager");
+    }
+    let out = command
         .args(["--kill-after=0.25s", "1.5s", "pactl"])
         .args(args)
         .output()

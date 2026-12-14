@@ -184,33 +184,62 @@ async fn portable_pipewire() {
         std::env::var("PULSE_SERVER").unwrap(),
         format!("unix:{tmp}/pulse/native")
     );
-    let sink = || {
-        String::from_utf8(
-            std::process::Command::new("pactl")
-                .arg("get-default-sink")
-                .output()
-                .unwrap()
-                .stdout,
-        )
-        .unwrap()
-        .trim()
-        .to_owned()
+    let pactl = |args: &[&str]| {
+        let output = std::process::Command::new("pactl")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
     };
-    assert_eq!(sink(), "isolated_test_output");
+    let check_output = |name: &str| {
+        assert_eq!(pactl(&["get-default-sink"]).trim(), name);
+        let sinks = pactl(&["list", "short", "sinks"]);
+        let id = sinks
+            .lines()
+            .find_map(|line| {
+                let mut fields = line.split_whitespace();
+                let id = fields.next()?;
+                (fields.next()? == name).then_some(id)
+            })
+            .expect("Missing audio output");
+        // The stream started before pairing must actually follow the route.
+        let inputs = pactl(&["list", "short", "sink-inputs"]);
+        assert_eq!(inputs.lines().count(), 1);
+        assert_eq!(inputs.split_whitespace().nth(1), Some(id));
+    };
+    check_output("isolated_test_output");
+    assert!(player_page().contains("PC audio will switch to this device."));
     let (control, link) = create(capture::run).await;
-    let mut ws = listener(&link, "pcm").await;
-    assert!(matches!(next(&mut ws).await, Msg::Binary(_)));
-    if crate::is_flatpak() {
-        assert!(player_page().contains("Audio will also play on your computer."));
-        assert_eq!(sink(), "isolated_test_output");
-    } else {
-        assert!(sink().starts_with("anyspeaker_"));
+    for desktop_stop in [true, false] {
+        let mut ws = listener(&link, "pcm").await;
+        // Allow for startup silence, then check the PCM after the 20-byte header.
+        let mut heard_tone = false;
+        for _ in 0..50 {
+            if let Msg::Binary(packet) = next(&mut ws).await {
+                heard_tone = packet[20..]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .any(|&s| i16::from_le_bytes(s).unsigned_abs() > 100);
+                if heard_tone {
+                    break;
+                }
+            }
+        }
+        assert!(heard_tone, "The listener received no audio");
+        check_output(&format!("anyspeaker_{}", std::process::id()));
+        if desktop_stop {
+            control.stop(false);
+            expect(&mut ws, "stopped").await;
+        } else {
+            ws.close(None).await.unwrap();
+        }
+        idle(&control).await;
+        assert_eq!(control.snapshot().error, None);
+        check_output("isolated_test_output");
+        assert!(!pactl(&["list", "short", "sinks"]).contains("anyspeaker_"));
     }
-    control.stop(false);
-    expect(&mut ws, "stopped").await;
-    idle(&control).await;
-    assert_eq!(sink(), "isolated_test_output");
-    assert_eq!(control.snapshot().error, None);
 }
 
 #[tokio::test]

@@ -128,7 +128,7 @@ pub async fn start(ip: Ipv4Addr, control: Control) -> Result<String> {
 }
 
 fn player_page() -> String {
-    player::page(cfg!(any(windows, target_os = "macos")) || crate::is_flatpak())
+    player::page(cfg!(any(windows, target_os = "macos")))
 }
 
 fn launch(

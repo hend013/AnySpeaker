@@ -38,7 +38,7 @@ AnySpeaker is free and open source. You only need to install it on the **compute
 | **[Mac](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-macos-universal.dmg)**<br>macOS 14.6+ | Open the disk image, drag **AnySpeaker** into **Applications** and open it from there. The same download works on Apple silicon and Intel. |
 | **[Linux archive](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.tar.gz)**<br>x64 | Extract it and run `bash install.sh` without sudo. Choose this for the GTK app, GNOME top bar button and firewall helper. |
 | **[Linux AppImage](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.AppImage)**<br>x64 | [Make the file executable](docs/GUIDE.md#appimage) and open it. Audio switches to your phone until you stop. |
-| **[Linux Flatpak](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.flatpak)**<br>x64 | [Install the downloaded `.flatpak` file](docs/GUIDE.md#flatpak) and launch AnySpeaker from the applications menu. Audio plays on both devices. |
+| **[Linux Flatpak](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.flatpak)**<br>x64 | [Install the downloaded `.flatpak` file](docs/GUIDE.md#flatpak) and launch AnySpeaker from the applications menu. Audio switches to your phone until you stop. |
 
 **A heads-up for Windows and Mac users**<br>
 The Windows installer is unsigned. The Mac app is locally signed and hasn’t been notarised by Apple. Your computer may warn you or block the app. Playback on both platforms still needs testing on real hardware.
@@ -53,7 +53,7 @@ Connect your phone and computer to the **same trusted local network**. Both can 
 2. **Scan the QR code** with your phone and open the link in your browser. You may see **Not Secure** beside the address because the player uses HTTP.
 3. **Tap Play** and keep that page in the foreground while you listen.
 
-Select **Stop** on either device when you’re done. The Linux archive and AppImage switch sound back to your computer. On Windows, Mac and Flatpak, you’ll hear it on both devices while streaming.
+Select **Stop** on either device when you’re done. On Linux, sound switches back to your computer. On Windows and Mac, you’ll hear it on both devices while streaming.
 
 ### What stays on your network?
 
@@ -101,7 +101,7 @@ If you used the Linux archive installer, run `~/.local/bin/anyspeaker-firewall 1
 <details>
 <summary><strong>The page opens but I can’t hear anything.</strong></summary>
 
-Tap **Test speaker**. If you can’t hear the tone, check your phone’s volume and audio output. If you can, check that something’s playing on your computer. For the Linux archive and AppImage, look for **AnySpeaker** in the sound mixer. For Flatpak, play through the computer’s default output.
+Tap **Test speaker**. If you can’t hear the tone, check your phone’s volume and audio output. If you can, check that something’s playing on your computer. On Linux, look for **AnySpeaker** in the sound mixer and check that your app is playing through it.
 
 If there’s still no sound, tap **Stop**, choose **Adaptive** and tap **Play**.
 
