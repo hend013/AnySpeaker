@@ -173,6 +173,27 @@ fn opus_round_trip() {
     }
 }
 
+// GStreamer 1.24 generates an RSA certificate by default. Give the test
+// receiver a fresh P-256 identity so it can answer the sender's ECDSA request.
+fn receiver_certificate(pipeline: &gst::Pipeline) -> String {
+    let cert = str0m::crypto::from_feature_flags()
+        .dtls_provider
+        .generate_certificate()
+        .unwrap();
+    let pem = format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n\
+         -----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+        glib::base64_encode(&cert.certificate),
+        glib::base64_encode(&cert.private_key),
+    );
+    pipeline.connect_deep_element_added(move |_, _, element| {
+        if element.factory().is_some_and(|f| f.name() == "dtlssrtpdec") {
+            element.set_property("pem", &pem);
+        }
+    });
+    cert.fingerprint_str()
+}
+
 fn check_opus(mode: &str, bitrate: i32) {
     // Use a left-only tone so duplicated mono cannot pass as stereo.
     let gain = Level::default();
@@ -196,6 +217,7 @@ fn check_opus(mode: &str, bitrate: i32) {
         "webrtcbin name=peer bundle-policy=max-bundle peer. ! queue ! rtpopusdepay ! opusdec ! ",
         "audioconvert ! audio/x-raw,format=S16LE,rate=48000 ! appsink name=decoded sync=false max-buffers=8 drop=true"
     )).unwrap().downcast::<gst::Pipeline>().unwrap();
+    let fingerprint = receiver_certificate(&pipeline);
     let peer = pipeline.by_name("peer").unwrap();
     // Both ends of this test stay on loopback, including offline hosts.
     let receiver_ice = peer.property::<glib::Object>("ice-agent");
@@ -262,6 +284,13 @@ fn check_opus(mode: &str, bitrate: i32) {
     remote_description(&peer, WebRTCSDPType::Offer, &offer).unwrap();
     local_description(&peer, "answer").unwrap();
     let sdp = wait_for(|| gathered(&peer));
+    // webrtcbin hashes the entire custom PEM, including its private key.
+    // Advertise the fingerprint of just the certificate presented on the wire.
+    let advertised = sdp
+        .lines()
+        .find(|line| line.starts_with("a=fingerprint:sha-256 "))
+        .unwrap();
+    let sdp = sdp.replace(advertised, &format!("a=fingerprint:sha-256 {fingerprint}"));
     assert_eq!(monitor.take_report().unwrap().packets, 0);
     answer.send(sdp).unwrap();
     let mut energy = [0u64; 2];
