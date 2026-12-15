@@ -1,6 +1,7 @@
 //! Desktop maintenance is reachable only through local UI actions.
 use crate::{
     connection,
+    palette::Palette,
     protocol::PROJECT,
     release::{Access, Check, VERSION},
     server::{Control, Preferences, Status},
@@ -73,12 +74,19 @@ fn quit(ctx: &egui::Context, control: &Control) {
     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
 }
 
-fn removal(ui: &mut egui::Ui, control: &Control) -> Result<()> {
+fn removal(ui: &mut egui::Ui, control: &Control, p: &Palette) -> Result<()> {
     ui.heading("Uninstall AnySpeaker?");
     ui.label("Playback will stop. Saved diagnostics and firewall settings will stay in place.");
     if update::installed() {
         ui.label("Remove the app and launcher installed for your account.");
-        if ui.button("Uninstall").clicked() {
+        if crate::theme::action(
+            ui,
+            "Uninstall",
+            [112., 34.],
+            [p.danger, p.danger_hover, p.on_danger],
+        )
+        .clicked()
+        {
             control.schedule(crate::maintenance::Action::Uninstall);
             quit(ui.ctx(), control);
         }
@@ -123,10 +131,23 @@ fn advanced(ui: &mut egui::Ui, prefs: &mut Preferences, playing: bool) {
 }
 
 impl Settings {
-    pub fn menu(&mut self, ui: &mut egui::Ui, prefs: &mut Preferences, playing: bool) {
+    pub fn menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        prefs: &mut Preferences,
+        playing: bool,
+        control: &crate::server::Control,
+    ) {
         ui.menu_button(RichText::new("⚙").size(21.), |ui| {
             ui.set_min_width(215.);
             ui.spacing_mut().item_spacing.y = 6.;
+            ui.strong("Privacy");
+            let mut sharing = control.sharing_enabled();
+            if ui.checkbox(&mut sharing, crate::now::LABEL).changed() {
+                control.share_now_playing(sharing);
+            }
+            ui.small(crate::now::HINT);
+            ui.separator();
             advanced(ui, prefs, playing);
             ui.separator();
             ui.strong("AnySpeaker");
@@ -178,6 +199,7 @@ impl Settings {
         control: &Control,
         state: &Status,
         link: &Result<String>,
+        palette: &Palette,
     ) {
         let Some(mut page) = self.page.take() else {
             return;
@@ -205,7 +227,9 @@ impl Settings {
                 let result = egui::ScrollArea::vertical()
                     .max_height((ctx.content_rect().height() - 115.).max(120.))
                     .auto_shrink([false, true])
-                    .show(ui, |ui| content(ui, &mut page, control, state, link))
+                    .show(ui, |ui| {
+                        content(ui, &mut page, control, state, link, palette)
+                    })
                     .inner;
                 ui.separator();
                 let dismiss = if matches!(
@@ -236,6 +260,7 @@ fn content(
     control: &Control,
     state: &Status,
     link: &Result<String>,
+    palette: &Palette,
 ) -> Result<()> {
     match page {
         Page::Help => {
@@ -247,7 +272,7 @@ fn content(
                 ui.label("No local listener. Connect to private Wi-Fi or Ethernet, close other copies of AnySpeaker and reopen the app.");
             }
         }
-        Page::Remove => removal(ui, control)?,
+        Page::Remove => removal(ui, control, palette)?,
         Page::Message(title, body) => {
             ui.heading(&*title);
             ui.label(&*body);

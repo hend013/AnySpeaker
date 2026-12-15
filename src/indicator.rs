@@ -33,6 +33,17 @@ pub struct Indicator {
     cleanup: Option<Box<dyn FnOnce()>>,
 }
 
+// Match the .desktop filename, StartupWMClass and installed icon name.
+pub fn desktop_id() -> &'static str {
+    if crate::is_flatpak() {
+        crate::FLATPAK_ID
+    } else if std::env::var_os("APPIMAGE").is_some() {
+        "io.github.hend013.AnySpeaker.AppImage"
+    } else {
+        APP_ID
+    }
+}
+
 fn register(bus: &gio::DBusConnection) {
     bus.call(
         Some(WATCHER),
@@ -65,7 +76,8 @@ impl Indicator {
             px.rotate_right(1);
         }
         let pixels = vec![(SIZE, SIZE, rgba)].to_variant();
-        // Plasma supplies a single-use Wayland token before Activate.
+        let icon = desktop_id();
+        // Plasma and launcher clicks can supply a single-use token before Activate.
         let token = Mutex::new(None);
         let object = bus.register_object(
             PATH,
@@ -87,10 +99,10 @@ impl Indicator {
                 "Title" => TITLE.to_variant(),
                 "Status" => "Active".to_variant(),
                 "WindowId" => 0i32.to_variant(),
-                "IconName" => APP_ID.to_variant(),
+                "IconName" => icon.to_variant(),
                 "IconPixmap" => pixels.clone(),
                 "ToolTip" => (
-                    APP_ID,
+                    icon,
                     Vec::<(i32, i32, Vec<u8>)>::new(),
                     TITLE,
                     "Show AnySpeaker",

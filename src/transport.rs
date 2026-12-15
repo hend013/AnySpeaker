@@ -6,8 +6,65 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Mutex,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+// Measurements are scoped to this listener and this consent interval.
+// Never stall audio while the logging thread is taking a snapshot.
+#[derive(Default)]
+pub struct Stages(Mutex<Option<StageReport>>);
+
+#[derive(Default, Serialize)]
+pub struct StageReport {
+    capture_interval_max_us: u64,
+    encode_max_us: u64,
+    dispatch_max_us: u64,
+    skipped_packets: u64,
+    bitrate_bps: Option<u32>,
+}
+
+impl Stages {
+    pub fn sharing(&self, enabled: bool) {
+        *self.0.lock().unwrap() = enabled.then(StageReport::default);
+    }
+
+    pub fn observe(
+        &self,
+        capture_interval: Duration,
+        encoding: Duration,
+        skipped: u32,
+        bitrate: Option<u32>,
+    ) {
+        if let Ok(mut guard) = self.0.try_lock() {
+            if let Some(s) = guard.as_mut() {
+                s.capture_interval_max_us = s
+                    .capture_interval_max_us
+                    .max(capture_interval.as_micros() as u64);
+                s.encode_max_us = s.encode_max_us.max(encoding.as_micros() as u64);
+                s.skipped_packets += u64::from(skipped);
+                s.bitrate_bps = bitrate;
+            }
+        }
+    }
+
+    pub fn dispatch(&self, delay: Duration, skipped: bool) {
+        if let Ok(mut guard) = self.0.try_lock() {
+            if let Some(s) = guard.as_mut() {
+                s.dispatch_max_us = s.dispatch_max_us.max(delay.as_micros() as u64);
+                s.skipped_packets += u64::from(skipped);
+            }
+        }
+    }
+
+    pub fn take(&self) -> StageReport {
+        self.0
+            .lock()
+            .unwrap()
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+}
 
 // Observe the pace of encoded audio entering WebRTC, before ICE or the
 // network can affect it. No RTP headers, payloads or addresses are read.
@@ -226,6 +283,37 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stage_measurements_are_per_listener_and_consent_window() {
+        let stages = Stages::default();
+        stages.observe(Duration::from_secs(1), Duration::ZERO, 99, None);
+        stages.sharing(true);
+        stages.observe(
+            Duration::from_millis(8),
+            Duration::from_micros(400),
+            2,
+            Some(256000),
+        );
+        stages.observe(
+            Duration::from_millis(5),
+            Duration::from_micros(650),
+            0,
+            Some(128000),
+        );
+        stages.dispatch(Duration::from_millis(30), true);
+        let interval = stages.take();
+        assert_eq!(interval.capture_interval_max_us, 8000);
+        assert_eq!(interval.encode_max_us, 650);
+        assert_eq!(interval.dispatch_max_us, 30000);
+        assert_eq!(interval.skipped_packets, 3);
+        assert_eq!(interval.bitrate_bps, Some(128000));
+        assert_eq!(stages.take().skipped_packets, 0);
+        stages.dispatch(Duration::from_millis(1), true);
+        stages.sharing(false);
+        stages.sharing(true);
+        assert_eq!(stages.take().dispatch_max_us, 0);
+    }
+
     #[test]
     fn rtp_intervals_and_consent_boundaries() {
         let m = RtpMonitor::default();

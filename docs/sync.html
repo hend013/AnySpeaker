@@ -5,19 +5,33 @@
 <title>AnySpeaker · Sync check</title>
 <style>
 * { box-sizing: border-box }
-body { background: #141516; color: #f5f5f4; min-height: 95vh; display: grid; place-items: center; font: 16px/1.5 system-ui }
+html {
+  color-scheme: light dark;
+  --canvas: #faf9f6;
+  --ink: #252422;
+  --muted: #5e5c58;
+  --accent: #f58243;
+  --on-accent: black;
+}
+@media (prefers-color-scheme: dark) {
+  html { --canvas: #242321; --ink: #f4eee2; --muted: #c7c4bf }
+}
+@supports (color: AccentColor) and (color: AccentColorText) {
+  html { --accent: AccentColor; --on-accent: AccentColorText }
+}
+body { background: var(--canvas); color: var(--ink); min-height: 95vh; display: grid; place-items: center; font: 16px/1.5 system-ui }
 main { width: min(90vw, 35rem); padding: 1.5rem }
 h1 { font-size: 1.6rem; margin: .3rem 0 }
 small { font-size: 1.2rem; font-weight: 750; letter-spacing: -.048em }
-output { color: #ebeced; font-weight: 600 }
-p { color: #b7b9bb }
-#track { position: relative; margin: 4rem 1rem; height: 2px; background: #66696c }
+output { color: var(--ink); font-weight: 600 }
+p { color: var(--muted) }
+#track { position: relative; margin: 4rem 1rem; height: 2px; background: var(--muted) }
 #track::before, #dot { content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%) }
-#track::before { background: #f5f5f4; width: 3px; height: 5rem; border-radius: 2px }
-#dot { left: 0; background: #ebeced; width: 1.4rem; height: 1.4rem; border-radius: 50% }
+#track::before { background: var(--ink); width: 3px; height: 5rem; border-radius: 2px }
+#dot { left: 0; background: var(--accent); box-shadow: 0 0 0 1px var(--ink); width: 1.4rem; height: 1.4rem; border-radius: 50% }
 label { display: flex; justify-content: space-between }
-input, button { width: 100%; margin: 1rem 0; accent-color: #ebeced }
-button { font: inherit; font-weight: 650; color: #141516; background: #ebeced; border: 0; border-radius: .8rem; padding: .8rem; cursor: pointer }
+input, button { width: 100%; margin: 1rem 0; accent-color: var(--accent) }
+button { font: inherit; font-weight: 650; color: var(--on-accent); background: var(--accent); border: 0; border-radius: .8rem; padding: .8rem; cursor: pointer }
 </style>
 <main>
 <small>AnySpeaker</small>

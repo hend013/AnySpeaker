@@ -1,7 +1,7 @@
 {
   "uuid": "anyspeaker@anyspeaker.local",
   "name": "AnySpeaker",
-  "description": "Show AnySpeaker in the top bar while the app is running. Click to bring its window to the front.",
+  "description": "Open AnySpeaker from Quick Settings or bring its window to the front from the top bar while it is running.",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
-  "version": 2
+  "version": 3
 }

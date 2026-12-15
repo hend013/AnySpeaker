@@ -1,10 +1,4 @@
-@define-color canvas #242321;
-@define-color ink #f4eee2;
-@define-color muted #c7bdb0;
-@define-color accent #f58243;
-@define-color divider #49443f;
-@define-color surface #34312e;
-
+/* The application sets these colours from the active desktop palette. */
 #anyspeaker, #anyspeaker-header { background: @canvas; color: @ink; }
 #anyspeaker-header { box-shadow: none; border-bottom: 1px solid @divider; }
 #anyspeaker-header button { color: @ink; }
@@ -29,17 +23,25 @@
     text-shadow: none;
 }
 #anyspeaker button label { color: inherit; font-weight: 600; }
-#anyspeaker button:hover { background: #45413c; }
-#anyspeaker #copy-link, #anyspeaker check:checked {
-    background: @accent;
-    color: @canvas;
-    border-color: @accent;
+#anyspeaker button:hover { background: @hover; }
+#anyspeaker check, #settings-menu check {
+    background: @canvas;
+    border-color: @disabled;
+    box-shadow: none;
 }
-#anyspeaker #copy-link:hover { background: #ffa56f; }
-#anyspeaker #stop-stream { background: #d9b99f; color: @canvas; min-width: 64px; }
-#anyspeaker #stop-stream:hover { background: #eacbb3; }
-#anyspeaker #stop-stream:disabled { background: @surface; color: #a69c91; }
-#anyspeaker checkbutton:disabled label { color: #a69c91; }
+#anyspeaker #copy-link, #anyspeaker check:checked, #settings-menu check:checked {
+    background: @accent;
+    color: @on_accent;
+    border-color: @accent;
+    box-shadow: inset 0 0 0 1px alpha(@accent_text, .45);
+}
+#anyspeaker #copy-link:hover { background: @accent_hover; }
+#anyspeaker #add-device:checked { background: @secondary; color: @ink; }
+#anyspeaker #add-device:checked:hover { background: @secondary_hover; }
+#anyspeaker #stop-stream { background: @secondary; color: @ink; min-width: 64px; }
+#anyspeaker #stop-stream:hover { background: @secondary_hover; }
+#anyspeaker #stop-stream:disabled { background: @surface; color: @disabled; }
+#anyspeaker checkbutton:disabled label { color: @disabled; }
 #anyspeaker-header button.titlebutton {
     min-height: 28px;
     min-width: 28px;
@@ -60,7 +62,7 @@
 #anyspeaker-header #settings-button:hover,
 #anyspeaker-header #settings-button:checked {
     background: @surface;
-    color: @accent;
+    color: @accent_text;
 }
 #settings-menu, #maintenance {
     background: @surface;
@@ -82,8 +84,7 @@
     margin: 5px 10px 0;
 }
 #settings-menu checkbutton { padding: 6px 10px; }
-#settings-menu checkbutton:disabled label { color: #a69c91; }
-#settings-menu check:checked { background: @accent; color: @canvas; border-color: @accent; }
+#settings-menu checkbutton:disabled label { color: @disabled; }
 #settings-menu separator {
     margin: 5px 10px;
     background: @divider;
@@ -99,20 +100,25 @@
     text-shadow: none;
 }
 #settings-menu button label, #maintenance button label { color: inherit; font-weight: 500; }
-#settings-menu button:hover, #maintenance button:hover { background: #49443f; }
-#settings-menu button.link, #maintenance button.link, #maintenance spinner { color: #ffad7f; }
-#settings-menu button:disabled { color: #a69c91; }
-#settings-menu .remove { color: #ffa597; }
+#settings-menu button:hover, #maintenance button:hover { background: @hover; }
+#settings-menu button.link, #maintenance button.link, #maintenance spinner { color: @accent_text; }
+#settings-menu button:disabled { color: @disabled; }
+#settings-menu .remove { color: @danger; }
 #maintenance #maintenance-title { font-size: 19px; font-weight: 700; }
-#maintenance button.proceed { background: @accent; color: @canvas; }
-#maintenance button.proceed:hover { background: #ffa56f; }
-#maintenance button.remove { background: #ffa597; color: @canvas; }
-#maintenance button.remove:hover { background: #ffb7ac; }
+
+#maintenance button.proceed { background: @accent; color: @on_accent; box-shadow: inset 0 0 0 1px alpha(@accent_text, .45); }
+#maintenance button.proceed:hover { background: @accent_hover; }
+#maintenance button.remove { background: @danger; color: @on_danger; }
+#maintenance button.remove:hover { background: @danger_hover; }
 #maintenance headerbar {
     background: @canvas;
     color: @ink;
     border-bottom: 1px solid @divider;
     box-shadow: none;
+}
+#anyspeaker button:focus, #settings-menu button:focus, #maintenance button:focus,
+#anyspeaker checkbutton:focus, #settings-menu checkbutton:focus {
+    outline-color: @accent_text;
 }
 #maintenance headerbar button.titlebutton {
     padding: 0;
@@ -120,3 +126,34 @@
     min-width: 28px;
     border-radius: 50%;
 }
+
+#anyspeaker #mixer scrolledwindow, #anyspeaker #mixer viewport { background: transparent; border: none; }
+#anyspeaker #mixer separator { background: @divider; min-height: 1px; }
+#anyspeaker #mixer .volume-title { font-weight: 600; color: @ink; }
+#anyspeaker #mixer .volume-percent { font-weight: 600; color: @accent_text; }
+#anyspeaker #mixer .volume-detail { font-size: 13px; }
+#anyspeaker #mixer button.disconnect {
+    color: @danger;
+    padding: 6px 11px;
+    border-radius: 8px;
+}
+#anyspeaker #mixer button.disconnect label { font-size: 13px; }
+#anyspeaker #mixer scale { padding: 10px; outline-color: @accent_text; }
+#anyspeaker #mixer trough, #anyspeaker #mixer highlight {
+    min-height: 6px;
+    border: none;
+    border-radius: 4px;
+    background: @divider;
+    box-shadow: none;
+}
+#anyspeaker #mixer highlight { background: @accent; }
+#anyspeaker #mixer slider {
+    min-width: 16px;
+    min-height: 16px;
+    margin: -6px;
+    border: 1px solid @canvas;
+    border-radius: 50%;
+    background: @accent_text;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .2);
+}
+#anyspeaker #mixer slider:hover, #anyspeaker #mixer slider:active { background: @ink; }

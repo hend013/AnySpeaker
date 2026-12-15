@@ -1,19 +1,25 @@
 // The HTTP LAN player has no secure-context AudioWorklet. Use a stereo FIFO
 // and schedule contiguous chunks aligned to the hardware rendering clock.
 class Playout {
-  constructor(context, preset) {
+  constructor(context, preset, trimMs = 0, reuse = null) {
     this.ctx = context;
     this.hz = context.sampleRate || 48000;
     this.base = preset / 1000;
     this.video = preset === 48;
     this.balanced = preset === 125;
     this.smooth = preset === 190;
+    this.sync = preset === 250;
+    if(this.sync){
+      this.trimMs=trimMs;
+      this.clocks=[];
+    }
     this.limit = this.video ? .096 : preset <= 80 ? .24 : preset >= 190 ? 2.0 : .74;
     this.severeAt = -Infinity;
     this.target = this.base;
     this.end = 0; // integer output frames
     // PCM24 carries fractional 16-bit units. Preserve them through resampling.
-    this.input = new Float32Array(2 * (this.video ? 8192 : 131072));
+    const compatible = reuse?.ctx===context && reuse.video===this.video && !reuse.active.size;
+    this.input = compatible ? reuse.input : new Float32Array(2 * (this.video ? 8192 : 131072));
     this.mask = this.input.length / 2 - 1;
     this.read = this.write = this.frac = 0;
     this.gaps = this.resets = this.discarded = this.waits = 0;
@@ -21,10 +27,11 @@ class Playout {
     this.ratio = 1;
     this.peak = this.lastNet = this.lastPC = this.lastAudio = null;
     this.maxArrival = this.maxSender = this.maxDispatch = this.maxTimer = 0;
+    this.recentJitter = 0;
     this.active = new Set();
     // AudioBufferSourceNodes are single use. Refill only buffers whose
     // sources have ended, and share a single completion handler.
-    this.pool = [];
+    this.pool = compatible ? reuse.pool : [];
     const owner = this;
     this.recycle = function(){
       if(owner.active.delete(this) && owner.pool.length<16)owner.pool.push(this.buffer);
@@ -41,6 +48,7 @@ class Playout {
     this.minDelay = Infinity;
     this.baselineAt = 0;
     this.hold = this.windowStart = this.high = 0;
+    this.lastBurst = -Infinity;
     this.fade = true;
     this.interrupted = false;
     this.inGap = false;
@@ -167,6 +175,7 @@ class Playout {
     this.pending = this.fade = true;
     this.renderMs = this.staleSince = null;
     this.ratio = 1;
+    this.skewMs = null;
     this.high = 0;
     this.catchUp = 0;
     this.lastSpike=this.jitterUntil=-Infinity;
@@ -241,11 +250,20 @@ class Playout {
     this.maxDispatch = Math.max(this.maxDispatch,dispatchMs);
     this.lastNet = nowMs;
     this.lastPC = pcMs;
+    this.recentJitter=Math.max(this.recentJitter,gap-Math.max(sent,span));
+    if(this.sync){
+      this.checkUnderrun(clock,span,sent,gap,dispatchMs,nowMs);
+      return this.align(samples,pcMs,nowMs);
+    }
     // Clock offsets cancel. A slowly rising baseline accommodates clock skew.
     // A delayed capture pull can look like a fresh packet. Include the
     // age of the first sample when the source provides a timestamp.
     const delay = (nowMs - pcMs + (ageMs??0))/1000;
-    if (this.peak===null || Math.abs(delay-this.peak)>30) this.peak=delay;
+    if (this.peak===null || Math.abs(delay-this.peak)>30){
+      // On PC clock rollover the old ten-second minimum is invalid too.
+      this.minDelay=this.peak=delay;
+      this.baselineAt=nowMs;
+    }
     this.peak=Math.min(delay,this.peak+Math.min(gap,.1)*.0005);
     this.minDelay=Math.min(this.minDelay,delay);
     if(nowMs-this.baselineAt>10000){
@@ -269,13 +287,44 @@ class Playout {
     }
     const floor=this.base+this.reserve(nowMs,delivery);
     const desired = Math.min(this.limit, Math.max(floor, variation+(this.video ? .022 : .063)));
+    // A single outage should not add a minute of unnecessary latency.
+    // Extend the hold on separate, comparable bursts, even if the second
+    // one is slightly shorter and would not raise the existing target.
+    if(!this.video && desired>floor && desired>=this.target-.040 && clock-this.lastBurst>1){
+      if(clock-this.lastBurst<30)this.hold=Math.max(this.hold,clock+30);
+      this.lastBurst=clock;
+    }
     if (desired>this.target) {
       this.target=desired;
-      this.hold=clock+(this.video ? 1 : 25);
+      this.hold=Math.max(this.hold,clock+(this.video ? 1 : this.smooth ? 25 : 10));
     } else if (clock>this.hold) {
-      this.target=Math.max(this.base,desired,this.target-(this.video ? .008 : .006)*span);
+      this.target=Math.max(this.base,desired,this.target-(this.video ? .008 : .010)*span);
       if(this.balanced && this.target<.74 && this.queued<.76 && clock-this.severeAt>45)this.limit=.74;
     }
+    this.checkUnderrun(clock,span,sent,gap,dispatchMs,nowMs);
+    // Discard the oldest part of a catch-up burst before restarting.
+    // A persistent delay shift would otherwise discard fresh audio until
+    // the next baseline window, even after delivery has become regular.
+    const stale=this.video ? Math.max(0,this.target-span-.008) : this.limit+.1;
+    if(this.pending && late>stale){
+      this.staleSince??=nowMs;
+      if(nowMs-this.staleSince<200){
+        this.discarded+=count+this.write-this.read;
+        this.read=this.write;
+        this.frac=0;
+        return;
+      }
+      this.minDelay=this.peak=delay;
+    }
+    this.staleSince=null;
+    if (this.write-this.read+count>this.mask ||
+        (this.video ? this.queued+span>.125 : this.queued>this.limit+.22)) {
+      this.reset();
+    }
+    this.enqueue(samples,ageMs,dispatchMs);
+  }
+
+  checkUnderrun(clock,span,sent,gap,dispatchMs,nowMs){
     if (!this.pending && this.end<=Math.round(clock*this.hz)) {
       this.gaps++;
       if(this.video && sent<span+.022){
@@ -296,26 +345,59 @@ class Playout {
       this.high=0;
     }
     this.ticksSincePacket=0;
-    // Discard the oldest part of a catch-up burst before restarting video.
-    // If the delay persists for 200 ms, accept the new network baseline.
-    const stale=this.video ? Math.max(0,this.target-span-.008) : this.limit+.1;
-    if(this.pending && late>stale){
-      this.staleSince??=nowMs;
-      if(!this.video || nowMs-this.staleSince<200){
-        this.discarded+=count;
-        if(!this.video)return;
-        this.discarded+=this.write-this.read;
-        this.read=this.write;
-        this.frac=0;
-        return;
-      }
-      this.minDelay=this.peak=delay;
+  }
+
+  observeClock(pc, sent, now){
+    // Compare clocks at the midpoint of the shortest recent round trip.
+    // Expire old estimates so the phones' independent clocks can drift.
+    const rtt=now-sent;
+    if(!Number.isInteger(pc) || pc<0 || pc>0xffffffff || rtt<0 || rtt>200)return;
+    this.clocks.push({pc,mid:sent+rtt/2,rtt});
+    while(this.clocks.length>6 || now-this.clocks[0].mid>12000)this.clocks.shift();
+    this.anchor=this.clocks.reduce((a,b)=>b.rtt<=a.rtt ? b : a);
+  }
+
+  align(samples,pcMs,nowMs){
+    const count=samples.length/2, now=this.ctx.currentTime;
+    const ref=this.anchor;
+    if(!ref || nowMs-ref.mid>20000){
+      this.discarded+=count;
+      return;
     }
-    this.staleSince=null;
-    if (this.write-this.read+count>this.mask ||
-        (this.video ? this.queued+span>.125 : this.queued>this.limit+.22)) {
-      this.reset();
+    // A signed delta on the wrapping u32 PC clock handles rollover. Refer
+    // to the sample at the speakers when the browser exposes that clock.
+    const due=ref.mid+((pcMs-ref.pc)|0)+this.base*1000+this.trimMs;
+    const stamp=this.ctx.getOutputTimestamp?.();
+    const start=stamp?.contextTime>0 && Math.abs(nowMs-stamp.performanceTime)<100 ?
+        stamp.contextTime+(due-stamp.performanceTime)/1000 :
+        now+(due-nowMs)/1000-(this.ctx.outputLatency||0)-(this.ctx.baseLatency||0);
+    if(start<now+.006 || start>now+.5 || count>4800){
+      this.discarded+=count;
+      return;
     }
+    const fifo=(this.write-this.read-this.frac)/(48000*this.ratio);
+    const error=(this.end/this.hz+fifo-start)*1000;
+    // Re-anchor after a seek, clock discontinuity or interruption. Never
+    // play late packets at a different offset on each device.
+    if(!this.pending && Math.abs(error)>40)this.reset();
+    if(this.pending){
+      this.discarded+=this.write-this.read;
+      this.read=this.write;
+      this.frac=0;
+      this.finishGap(start);
+      this.end=Math.round(start*this.hz);
+      this.pending=false;
+      this.skewMs=0;
+      this.ratio=1;
+    }else{
+      this.skewMs+=.05*(error-this.skewMs);
+      this.ratio=1+Math.max(-.006,Math.min(.006,this.skewMs*.0005));
+    }
+    this.enqueue(samples);
+  }
+
+  enqueue(samples,ageMs,dispatchMs){
+    const count=samples.length/2;
     const at=(this.write & this.mask)*2;
     const first=Math.min(samples.length,this.input.length-at);
     if (first===samples.length) this.input.set(samples,at);
@@ -330,7 +412,7 @@ class Playout {
     if(this.video && !this.pending && ageMs!=null){
       // The timestamp refers to the start of this block, so only the audio
       // ahead of it in the queue contributes to its estimated delay.
-      this.renderMs=ageMs+dispatchMs+1000*Math.max(0,this.lastDepth-span);
+      this.renderMs=ageMs+dispatchMs+1000*Math.max(0,this.lastDepth-count/48000);
     }
     this.lastScheduled=Math.max(0,this.end/this.hz-this.ctx.currentTime);
   }
@@ -354,11 +436,11 @@ class Playout {
     this.high=Math.max(this.high,depth);
     // Take one high-water sample per interval. A group of packets delivered
     // together must not count as dozens of independent clock observations.
-    if(now-this.windowStart>=(this.video ? .25 : .5)){
+    if(!this.sync && now-this.windowStart>=(this.video ? .25 : .5)){
       const error=this.high-this.target;
       // Approach a higher Smooth target sooner without exceeding the
       // existing 0.6% slowdown or inserting a break in scheduled audio.
-      const gain=this.video ? .30 : this.smooth && error<0 ? .16 : .08;
+      const gain=this.video ? .30 : error>.04 || this.smooth && error<0 ? .16 : .08;
       const correction=Math.sign(error)*Math.max(0,Math.abs(error)-(this.video ? .007 : .018))*gain;
       const wanted=Math.min(this.video ? 1.006 : 1.012,Math.max(.994,1+correction));
       this.ratio+=(wanted-this.ratio)*(this.video ? .45 : .28);
@@ -370,14 +452,12 @@ class Playout {
     // at unity rate and ends at the exact integer frame the next one starts.
     while(true){
       const available=this.write-this.read;
-      let frames=quantum;
-      if(this.video){
-        // A 480-frame Opus packet should not wait for the next packet to
-        // fill a 512-frame buffer. Render the usable portion immediately.
-        const exact=step===1 && this.frac===0;
-        frames=Math.min(quantum,exact?available:Math.floor((available-this.frac-1)/step));
-        if(frames<128)break;
-      }else if(available<Math.ceil(this.frac+(quantum-1)*step)+2)break;
+      // Schedule complete FLAC blocks immediately. When resampling needs
+      // lookahead, a partial buffer avoids stranding nearly 21 ms in the
+      // FIFO. Keep a minimum size so tiny packets don't flood Web Audio.
+      const exact=step===1 && this.frac===0;
+      const frames=Math.min(quantum,exact?available:Math.floor((available-this.frac-1)/step));
+      if(frames<(this.video || this.sync ? 128 : 512))break;
       const b=this.pool.pop() || this.ctx.createBuffer(2,quantum,this.hz);
       const left=b.getChannelData(0),right=b.getChannelData(1);
       let pos=this.frac;

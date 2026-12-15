@@ -4,11 +4,10 @@ set -euo pipefail
 
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 receipt="$data/anyspeaker/installed.sha256"
+runtime="$data/anyspeaker/runtime"
 bin="$HOME/.local/bin/anyspeaker"
 apps="$data/applications"
 icons="$data/icons/hicolor"
-uuid=anyspeaker@anyspeaker.local
-extension="$data/gnome-shell/extensions/$uuid"
 
 dialog=
 if [[ ${1:-} != --yes && ! -t 0 && -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
@@ -26,7 +25,7 @@ message() {
     esac
 }
 confirm() {
-    local prompt="Remove AnySpeaker and its launcher? Saved diagnostics and firewall settings will stay as they are."
+    local prompt="Remove AnySpeaker and the shortcuts it added? Saved diagnostics and firewall settings will stay as they are."
     case $dialog in
         zenity) zenity --question --no-markup --title AnySpeaker --text "$prompt" --ok-label Remove --cancel-label Cancel ;;
         kdialog) kdialog --title AnySpeaker --yesno "$prompt" ;;
@@ -47,7 +46,7 @@ if [[ $HOME != /* || $data != /* ]]; then
     message 'Use absolute paths for your home and data folders.'
     exit 1
 fi
-if [[ ! -f $receipt || -L $receipt ]]; then
+if [[ ! -f $receipt || -L $receipt || -L $data/anyspeaker ]]; then
     if [[ -e $bin ]]; then
         message 'This copy has no installation record. Upgrade with bash install.sh --no-start first.'
         exit 1
@@ -56,7 +55,7 @@ if [[ ! -f $receipt || -L $receipt ]]; then
     exit 0
 fi
 for exe in /proc/[0-9]*/exe; do
-    if [[ "$exe" -ef "$bin" ]]; then
+    if [[ "$exe" -ef "$bin" || "$exe" -ef "$runtime/libexec/anyspeaker" ]]; then
         message 'Close AnySpeaker to restore your audio, then uninstall it.'
         exit 1
     fi
@@ -78,24 +77,18 @@ remove_file() {
     fi
 }
 
-if [[ ! -L $extension ]] && owned "$extension/extension.js" &&
-   owned "$extension/metadata.json" && owned "$extension/anyspeaker.png"; then
-    if command -v gjs >/dev/null; then
-        gjs -c '
-            const {Gio} = imports.gi;
-            const prefs = new Gio.Settings({schema_id: "org.gnome.shell"});
-            for (const key of ["enabled-extensions", "disabled-extensions"]) {
-                const list = prefs.get_strv(key);
-                if (list.includes(ARGV[0]))
-                    prefs.set_strv(key, list.filter(id => id !== ARGV[0]));
-            }
-            Gio.Settings.sync();
-        ' "$uuid" || echo 'Sign out and back in to refresh the GNOME top bar.'
-    fi
-    rm -- "$extension/extension.js" "$extension/metadata.json" "$extension/anyspeaker.png"
-    rmdir --ignore-fail-on-non-empty -- "$extension"
-elif [[ -e $extension ]]; then
-    kept=true
+helper="$data/anyspeaker/shortcuts.sh"
+if owned "$helper"; then
+    source "$helper"
+    uninstall_shortcuts "$apps/anyspeaker.desktop" "$data/anyspeaker"
+fi
+remove_file "$helper"
+assets="$data/anyspeaker/gnome"
+if [[ -d $assets && ! -L $assets ]]; then
+    for file in extension.js metadata.json anyspeaker.png; do
+        remove_file "$assets/$file"
+    done
+    rmdir --ignore-fail-on-non-empty -- "$assets"
 fi
 for size in 16 24 32 48 64 96 128 256 512; do
     remove_file "$icons/${size}x${size}/apps/anyspeaker.png"
@@ -106,6 +99,18 @@ remove_file "$apps/anyspeaker-uninstall.desktop"
 remove_file "$bin"
 remove_file "$bin-firewall"
 remove_file "$bin-uninstall"
+# Walk only the fixed runtime folder. find does not follow symbolic links.
+if [[ -d $runtime && ! -L $runtime ]]; then
+    while IFS= read -r -d '' file; do
+        if [[ -d $file && ! -L $file ]]; then
+            rmdir --ignore-fail-on-non-empty -- "$file"
+        else
+            remove_file "$file"
+        fi
+    done < <(find "$runtime" -depth -print0)
+elif [[ -e $runtime || -L $runtime ]]; then
+    kept=true
+fi
 rm -- "$receipt"
 rmdir --ignore-fail-on-non-empty -- "$data/anyspeaker"
 

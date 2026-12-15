@@ -8,7 +8,7 @@
   <strong>My monitor doesn’t have speakers. My&nbsp;phone&nbsp;does.</strong><br>
   Play audio from your Linux computer through your phone.<br>
   Your audio stays on your local network.<br>
-  Scan the QR code and tap <strong>Play</strong>. No phone app or account needed.
+  Scan the QR code to start listening. No phone app or account needed.
 </p>
 
 <p align="center">
@@ -30,13 +30,17 @@ Leave the video playing on your computer and sit your phone under the monitor. E
 
 ## Download AnySpeaker
 
-AnySpeaker is free and open source. The desktop app currently supports **Linux only**. Choose one of the x86-64 downloads below for the computer playing the audio. Your phone or tablet just needs a browser.
+AnySpeaker is free and open source. All three **Linux x86-64** downloads run the same GTK app with the same controls and audio engine. The app follows your [light or dark style and accent colour](docs/GUIDE.md#appearance). Each includes GTK, GStreamer, the audio codecs and the tools to switch your sound output. Your computer needs PulseAudio or PipeWire with PulseAudio support. Your phone or tablet just needs a browser.
 
 | Download | How to get it running |
 | --- | --- |
-| **[Linux archive](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.tar.gz)** | Extract it and run `bash install.sh` without sudo for desktop integration, the GNOME top bar button and the optional firewall helper. To try it without installing, run `./anyspeaker`. |
-| **[Linux AppImage](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.AppImage)** | [Make the file executable](docs/GUIDE.md#appimage) and open it. Requires `pactl` and `parec`. |
+| **[Linux ZIP](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.zip)** | [Extract the whole folder](docs/GUIDE.md#linux-archive) and run `./anyspeaker`. For desktop shortcuts and the optional per-device firewall helper, run `bash install.sh` without sudo. |
+| **[Linux AppImage](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.AppImage)** | [Make the file executable](docs/GUIDE.md#appimage) and open it. |
 | **[Linux Flatpak](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.flatpak)** | [Install the downloaded `.flatpak` file](docs/GUIDE.md#flatpak) and launch AnySpeaker from the applications menu. |
+
+Open **Settings → [Desktop shortcuts](docs/GUIDE.md#desktop-shortcuts)** for the applications menu and desktop icon. On GNOME, setup also adds a Dash pin, a Quick Settings shortcut and a top-bar button while the app is open. Sign out and back in once to load the extension.
+
+The [Linux tar.gz](https://github.com/hend013/AnySpeaker/releases/latest/download/AnySpeaker-linux-x64.tar.gz) has the same contents as the Linux ZIP and keeps existing update links working. GitHub’s **Source code (zip)** is for building the app yourself.
 
 [Releases and checksums](https://github.com/hend013/AnySpeaker/releases) · [Requirements](docs/PACKAGING.md#requirements) · [Build from source](docs/PACKAGING.md#build-from-source) · [Uninstall](#uninstall)
 
@@ -46,9 +50,15 @@ Connect your phone and computer to the **same trusted local network**. Both can 
 
 1. **Open AnySpeaker** on your computer and put on a song or video.
 2. **Scan the QR code** with your phone and open the link in your browser. You may see **Not Secure** beside the address because the player uses HTTP.
-3. **Tap Play** and keep that page in the foreground while you listen.
+3. **Playback starts automatically** when the browser allows sound. If the page stays paired and shows **Play**, tap it once. Wait until you hear audio before [locking your phone](docs/GUIDE.md#listen-with-the-screen-locked).
 
-Sound switches to your phone while you listen. Select **Stop** on either device to switch back to your computer. Disconnecting also restores your previous audio output.
+To listen together, select **Add device** on the computer and scan the same QR code on each phone or tablet. Up to eight browser pages can stay paired and stream at once. Everyone listening can [play, pause or skip tracks](docs/GUIDE.md#control-playback-from-your-phone) on the computer. Each listener can choose their own audio quality.
+
+To name your device, open **Settings → Device name** on your phone. While streaming, drag the on-screen slider or tap **−** or **+** to change the PC’s **Master volume** for everyone. Your phone’s physical volume buttons adjust only your phone. You can also adjust one listener’s volume under **Connected devices** on the computer. [How the volume controls work](docs/GUIDE.md#manage-device-volume)
+
+On the computer, [**Connected devices**](docs/GUIDE.md#connected-devices) lists each paired browser page. Click **Disconnect** beside a device to remove it and end its stream. Other listeners keep playing. A disconnected device can tap **Play** to pair again while the private link is valid.
+
+To stop playback and stay paired, tap **Stop Stream** on your device or use **Stop all** on the computer to end all streams together. The computer restores its previous audio output when the last listener stops or disconnects.
 
 <!-- demo:start -->
 <p align="center">
@@ -56,17 +66,21 @@ Sound switches to your phone while you listen. Select **Stop** on either device 
 </p>
 <!-- demo:end -->
 
+By default, everyone listening sees the current track, artwork and progress when available. If the media player supports seeking, anyone listening can drag the progress bar for everyone. To hide these details and disable seeking, turn off [**Share now playing information**](docs/GUIDE.md#share-now-playing-information) under **Settings → Privacy** on your computer.
+
 ### What stays on your network?
 
-**Nothing from your AnySpeaker listening session leaves your network.** Your computer serves the player directly to your browser. Pairing, audio, playback controls and any diagnostics you choose to share stay between your devices. You can pair and listen without internet access.
+**Pairing and playback work offline.** Your computer serves the player directly to your browser. Audio, playback controls and any diagnostics you choose to share stay between your devices.
+
+Now playing is on each time AnySpeaker starts. All streaming devices can see media details, including video titles. When a media app supplies an online cover, the PC can request it over HTTPS. The artwork provider can see the requested image and your public IP address. The PC sends a small preview to your listeners over the local network.
 
 If you choose **Settings → Check for updates** on your computer, AnySpeaker contacts GitHub. That request includes no audio, pairing links or diagnostics.
 
-**Keep the QR code and link to yourself.** The player page, controls and Adaptive audio are unencrypted. Anyone on your network with the link could hear your computer’s audio, including notifications. Only one device can listen at a time. The link stops working when you close the desktop app.
+**Keep the QR code and link to yourself.** The player page, controls and Adaptive audio are unencrypted. Anyone on your network with the link could join, hear your computer’s audio including notifications, and control media playback. The link stops working when you close the desktop app.
 
 ## Playback
 
-Start with **Auto**. Tap another preset while listening and playback resumes automatically after a short pause.
+Start with **Auto**. It adjusts audio quality when Wi-Fi is uneven. Tap another preset while listening and playback resumes after a short pause.
 
 | What’s happening | What I’d try |
 | --- | --- |
@@ -74,8 +88,10 @@ Start with **Auto**. Tap another preset while listening and playback resumes aut
 | I want lossless sound | Choose **Music** on a strong Wi-Fi connection. |
 | Audio keeps cutting out | Try **Smooth**. It adds a little delay to help with dropouts. |
 | Dialogue is hard to hear | Turn on **Speaker EQ · Clear vocals**. |
+| I only want audio from one app | Choose [**Audio source**](docs/GUIDE.md#stream-one-application) under **Settings → Advanced capture** on the computer. |
+| Nearby phones sound out of step | Turn on [**Sync devices**](docs/GUIDE.md#sync-devices) under **Settings → Advanced playback** on each one. |
 
-Tap the gear at the top right to turn on **Show playback stats** or open **Advanced playback**. The [playback guide](docs/GUIDE.md#choosing-playback-settings) explains how the presets choose a connection, audio format and buffer.
+Tap the gear to show **connection quality**, see **playback stats** or slow the spectrum animation with **Low power mode**. The [playback guide](docs/GUIDE.md#choosing-playback-settings) covers buffering, audio formats and automatic reconnection.
 
 ## Need a hand?
 
@@ -89,11 +105,11 @@ Tap the gear at the top right to turn on **Show playback stats** or open **Advan
 <details>
 <summary><strong>I scanned the QR code but the page won’t open.</strong></summary>
 
-Open **Settings → Connection help** on your computer to see whether the current player page has been requested. Scan the code in the current window. You get a new link each time you open AnySpeaker. If you’re on guest Wi-Fi, the network may prevent the devices from talking to each other.
+Scan the code in the current window. You get a new link each time you open AnySpeaker. Check that both devices are on the same trusted network. Guest Wi-Fi may prevent them from talking to each other.
 
-The [connection guide](docs/FIREWALL.md) covers firewall settings. The pairing page and Adaptive audio use HTTP and WebSocket over TCP 8090. WebRTC also uses UDP 8090.
+On the computer, open **Settings → Set up firewall…** to check whether the player page has been requested. Review the interface, PC address and private subnet. Pairing and Adaptive use TCP 8090. WebRTC also needs UDP 8090. If the page already opens, you can leave TCP unchecked.
 
-If you used the Linux archive installer, run `~/.local/bin/anyspeaker-firewall 192.168.1.42` with your phone’s IP address to preview [nftables, iptables, UFW or firewalld rules](docs/FIREWALL.md#linux). The preview makes no changes.
+If access is blocked, select only the ports you need. Choose **Allow access**, approve the desktop prompt and save the undo commands. These rules persist and apply to the whole subnet. See the [connection guide](docs/FIREWALL.md#linux) for manual Flatpak setup or access for just one device.
 
 </details>
 
@@ -102,7 +118,7 @@ If you used the Linux archive installer, run `~/.local/bin/anyspeaker-firewall 1
 
 Tap **Test speaker**. If you can’t hear the tone, check your phone’s volume and audio output. If you can, check that something’s playing on your computer. Look for **AnySpeaker** in the sound mixer and check that your app is playing through it.
 
-If there’s still no sound, choose **Adaptive** under **Settings → Advanced playback → Connection**. If playback has stopped, tap **Play**.
+If there’s still no sound, choose **Adaptive** under **Settings → Advanced playback → Connection**. If playback has stopped, tap **Play**. After [allowing UDP 8090](docs/FIREWALL.md#linux), select **Auto** again to retry WebRTC.
 
 </details>
 
@@ -119,9 +135,9 @@ Just updating? Open the desktop **Settings** gear and select **Check for updates
 
 Choose **Settings → Uninstall AnySpeaker** on your computer for removal options. Undo any [firewall rules](docs/FIREWALL.md) you added. Quit the app first if you’re removing it from outside AnySpeaker.
 
-- **Linux archive** — For either installed build, you can also quit the app and run `~/.local/bin/anyspeaker-uninstall`. For a portable copy you ran without installing, delete the extracted folder.
-- **AppImage** — Delete the file.
-- **Flatpak** — Run `flatpak uninstall --user io.github.hend013.AnySpeaker`.
+- **Linux ZIP or tar.gz** — If you used `install.sh`, run `~/.local/bin/anyspeaker-uninstall`. Otherwise, delete the extracted folder.
+- **AppImage** — Remove any shortcuts in **Settings → Desktop shortcuts**, then delete the file.
+- **Flatpak** — If you set up extra shortcuts, run the removal command in **Settings → Desktop shortcuts** first. Then run `flatpak uninstall --user io.github.hend013.AnySpeaker`.
 
 Any [saved diagnostics](docs/GUIDE.md#optional-diagnostic-reports) stay on your computer.
 

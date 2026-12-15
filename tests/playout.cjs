@@ -65,6 +65,20 @@ for(const params of [{name:'Video clock freeze',freezeAt:3},{name:'Video phone s
 const changed=run({name:'Video persistent delay shift',profile:48,n:505,delayStep:.12,duration:20});
 assert.equal(changed.p.gaps,1);
 assert(changed.p.gapTime<.4 && changed.p.queued<.060);
+// A permanent offset larger than the stale threshold must not suppress
+// delivery for the entire 10-second delay measurement window.
+for(const [profile,delayStep] of [[65,.4],[125,1.2]]){
+ const {p}=run({name:'Persistent delay shift '+profile,profile,delayStep,n:480,duration:12});
+ assert.equal(p.gaps,1);
+ assert(p.gapTime<delayStep+p.limit+.25);
+ assert(p.discarded<=.22*48000);
+}
+// A complete FLAC packet holds 21.3 ms. Even with resampling, schedule
+// enough of that block to cover an arrival interval at the buffer target.
+for(const hz of [48000,44100]){
+ const {p,holes}=run({name:'FLAC 125 ms interval '+hz,hz,n:1024,duration:12,arrivals:{3:125}});
+ assert.equal(holes,0);assert.equal(p.gaps,0);assert.equal(p.discarded,0);
+}
 const normalVideo=run({name:'Video 33 ms intervals',profile:48,n:505,arrivals:{2:33,4:33,6:33,8:33}});
 assert.equal(normalVideo.p.gaps,0);
 assert.equal(normalVideo.p.discarded,0);
@@ -147,3 +161,70 @@ const wrap=new Playout({sampleRate:48000,currentTime:0},125);
 wrap.receive(0xffffffff,100,0);wrap.receive(0,50,0);
 assert.equal(wrap.resets,0);assert.equal(wrap.maxFlight,100);
 wrap.receive(2,20,480);assert.equal(wrap.resets,1);assert.equal(wrap.skipped,480);
+
+// An isolated stall should shed its excess reserve soon after delivery
+// stabilises. A second, slightly smaller stall should keep that reserve.
+const recovered=run({name:'single outage recovery',duration:90,once:true,stall:.57}).p;
+assert.equal(recovered.gaps,1);
+assert.equal(recovered.target,.125);
+assert(recovered.queued<.18 && !recovered.discarded);
+const recurring=run({name:'similar recurring outages',duration:46,arrivals:{4:596,13:578,32:589}}).p;
+assert.equal(recurring.gaps,1);
+assert(recurring.target>.60 && !recurring.discarded);
+
+// Two receivers with unrelated local clocks, different output latencies
+// and opposite clock drift. One joins after playback has already started.
+// Include PC u32 rollover and a delayed asymmetric clock probe.
+function synced({hz,ppm,offset,latency,join=0,trim=0,timestamp=false}){
+ const speed=1+ppm/1e6, browserSpeed=1-ppm/2e6;
+ let wall,now,peakError=0,scheduled=0;
+ const active=[];
+ const ctx={sampleRate:hz,currentTime:0,outputLatency:latency/1000,state:'running',
+  createBuffer(_,size){const channels=[new Float32Array(size),new Float32Array(size)];
+   return {getChannelData:i=>channels[i],duration:size/hz}},
+  createBufferSource(){return {connect(){},stop(){this.stopped=true},
+   start(at,_,duration){
+    assert(at>=ctx.currentTime);
+    this.end=at+(duration??this.buffer.duration);
+    scheduled++;active.push(this);
+   }}}};
+ if(timestamp){
+  ctx.getOutputTimestamp=()=>({contextTime:ctx.currentTime-latency/1000,performanceTime:now});
+  ctx.outputLatency=0;
+ }
+ const p=new Playout(ctx,250,trim);
+ const pc=t=>(0xfffff000+t)>>>0;
+ const input=new Int16Array(960);
+ for(let t=join;t<120000;t+=10){
+  wall=Math.max(wall||0,t+15+(t%90===0?17:0));
+  now=offset+wall*browserSpeed;
+  ctx.currentTime=5+wall*speed/1000;
+  while(active[0]?.end<=ctx.currentTime)active.shift().onended();
+  if((t-join)%2000===0){
+   const delay=(t-join)%10000===2000?120:2;
+   p.observeClock(pc(wall-2),now-delay-2,now);
+  }
+  p.push(input,pc(t),0,now);
+  const next=p.end/hz+(p.write-p.read-p.frac)/48000/p.ratio;
+  const audible=(next-5)*1000/speed+latency;
+  peakError=Math.max(peakError,Math.abs(audible-(t+10+250+trim)));
+ }
+ assert.equal(p.resets,0);assert.equal(p.gaps,0);assert.equal(p.discarded,0);
+ assert(scheduled>5000 && peakError<6,'clock error '+peakError);
+ const reportTime=now;
+ p.beginReport(reportTime);
+ const metrics=p.takeReport(reportTime+2000);
+ assert.equal(metrics.target_ms,250);assert.equal(metrics.preset_ms,250);
+ console.log('Synced playback',hz,'Hz, peak timing error',peakError.toFixed(2),'ms');
+ // A skipped block starts a new timeline. Late samples never move it.
+ p.receive(0,1,0);p.receive(2,1,480);
+ assert(active.every(node=>node.stopped));
+ const before=scheduled;
+ const missed=p.discarded;
+ p.push(input,pc(wall-400),0,now);
+ assert.equal(scheduled,before);assert.equal(p.discarded,missed+480);
+ p.push(input,pc(wall-15),0,now);
+ assert(!p.pending && Math.abs(p.queued-(.235+(trim-latency)/1000+.010))<.004);
+}
+synced({hz:48000,ppm:500,offset:82000,latency:18,trim:5});
+synced({hz:44100,ppm:-500,offset:300,latency:45,trim:-10,join:10100,timestamp:true});

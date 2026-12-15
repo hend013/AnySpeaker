@@ -1,0 +1,246 @@
+
+<script>
+(async () => {
+  const waitFor = async condition => {
+    while (!await condition()) await new Promise(resolve => setTimeout(resolve, 100));
+  };
+  const paired = () => pairToken && info.textContent === 'Paired with ' + info.dataset.computer;
+  const playing = () => info.dataset.computer &&
+      info.textContent === 'Playing from ' + info.dataset.computer &&
+      btn.textContent === 'Stop Stream' && !remote.hidden;
+  const done = () => fetch('http://REPORTER/received', {mode: 'no-cors'});
+  if (new URL(location.href).searchParams.has('blocked')) {
+    // A fresh browser requiring a gesture must leave the PC speakers alone.
+    const idle = () => mixerReady && !mixerTimer && !document.hidden && paired() &&
+        deviceName.value === 'Device 1' &&
+        !ws && !pc && remote.hidden && !audio.controls &&
+        btn.textContent === 'Play' && !!btn.offsetHeight && !btn.disabled &&
+        !navigator.mediaSession.metadata && navigator.mediaSession.playbackState === 'none';
+    await waitFor(idle);
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (!idle()) return;
+    return done();
+  }
+  const received = async () => {
+    const peer = pc;
+    // Receiving packets alone does not prove the browser started output.
+    if (!peer || !playing() || !audio.srcObject || audio.paused || audio.muted ||
+        !audio.volume || !(audio.currentTime > 0)) return 0;
+    const data = await peer.getStats();
+    const inbound = [...data.values()].find(r =>
+        r.type === 'inbound-rtp' && r.kind === 'audio' && r.totalAudioEnergy > 0);
+    return pc === peer && inbound ? inbound.packetsReceived : 0;
+  };
+  const adaptiveAudio = () => playing() && !pc && player?.lastSeq >= 20 && lastSound > 0 &&
+      transport.value === 'adaptive' && ctx?.state === 'running' && ctx.currentTime > 0;
+
+  if (window !== window.top) {
+    // Choose a different bitrate before the pairing response arrives.
+    opus.value = 'rtc320';
+    window.packetCount = () => gainPercent === 100 ? received() : 0;
+    return;
+  }
+
+  const presetCaptionsVisible = () => {
+    const captions = new Set();
+    for (const radio of document.querySelectorAll('#presets input[name=preset]')) {
+      const caption = document.getElementById(radio.getAttribute('aria-describedby'));
+      if (!caption?.offsetHeight || !radio.labels[0]?.contains(caption) ||
+          getComputedStyle(caption).visibility !== 'visible') return false;
+      const text = caption.textContent.trim();
+      if (!text || captions.has(text)) return false;
+      captions.add(text);
+    }
+    return captions.size === 4;
+  };
+  if (!presetCaptionsVisible()) return;
+  const others = [];
+  const counts = () => Promise.all(others.map(frame => frame.contentWindow.packetCount?.() ?? 0));
+  const advanced = async previous =>
+      (await counts()).every((current, i) => current > previous[i] + 20);
+  if (!TCP_ONLY) {
+    const link = new URL(location.href);
+    const listeners = Number(link.searchParams.get('listeners') || 2);
+    for (let i = 2; i <= listeners; ++i) {
+      const frame = document.createElement('iframe');
+      link.searchParams.set('listener', i);
+      frame.allow = 'autoplay';
+      frame.src = link;
+      others.push(frame);
+      document.body.append(frame);
+    }
+  }
+  // Require every new page to play without any taps, including TCP fallback.
+  await waitFor(async () => TCP_ONLY ? adaptiveAudio() :
+      await received() >= 20 && (await counts()).every(n => n >= 20));
+  await waitFor(() => presetHint.hidden && volumeSlider.value === '100' && volumeUp.disabled);
+  if (!presetCaptionsVisible()) return;
+  const pages = [document, ...others.map(f => f.contentDocument)];
+  await waitFor(() => {
+    const names = pages.map(page => page.getElementById('deviceName').value);
+    return names.every(name => /^Device [1-9]\d*$/.test(name)) && new Set(names).size === pages.length;
+  });
+  let acknowledged = false;
+  pairSocket.addEventListener('message', event => {
+    if (event.data === 'mix:1:100:95') acknowledged = true;
+  });
+  if (new URL(location.href).searchParams.has('listeners')) {
+    deviceName.value = 'Studio phone';
+    deviceName.dispatchEvent(new Event('change'));
+  }
+  volumeDown.click();
+  await waitFor(() => acknowledged);
+  const allAt = level => pages.every(page =>
+      page.getElementById('volume').value === String(level) &&
+      page.getElementById('volumeLevel').textContent === level + '%');
+  const lowered = () => allAt(95);
+  if (new URL(location.href).searchParams.has('listeners')) {
+    // The PC adjusts the system output and this page's individual level.
+    // Only the shared master should respond to the phone's next increment.
+    await waitFor(() => allAt(70) && gainPercent === 82);
+    volumeUp.click();
+    await waitFor(lowered);
+    if (gainPercent !== 82) return;
+  }
+  if (TCP_ONLY) {
+    await waitFor(() => adaptiveAudio() && lowered());
+  } else {
+    // Every peer must have audible WebRTC at the same time, on the same host.
+    await waitFor(async () => lowered() && await received() >= 20 &&
+        (await counts()).every(n => n >= 20));
+    const initial = await counts();
+    if (new URL(location.href).searchParams.has('listeners')) {
+      const each = check => pages.every(d => check(id => d.getElementById(id),
+          d.defaultView.navigator.mediaSession.metadata));
+      const track = title => each((get, card) =>
+          card?.title === title && card.artist === 'Test Artist, Guest' &&
+          card.album === 'Test Album' && card.artwork[0]?.src === get('cover').src &&
+          !get('nowPlaying').hidden && get('trackTitle').textContent === title &&
+          get('trackSource').textContent === 'Mock Player' &&
+          get('trackArtist').textContent === 'Test Artist, Guest' &&
+          get('trackAlbum').textContent === 'Test Album' &&
+          !get('cover').hidden && get('cover').naturalWidth > 0 &&
+          get('cover').src.startsWith('data:image/jpeg;base64,') &&
+          get('duration').textContent === '3:00' && !get('seek').disabled);
+      await waitFor(() => track('Night Drive'));
+      const seekBar = document.getElementById('seek');
+      seekBar.value = '45000';
+      seekBar.dispatchEvent(new Event('input'));
+      seekBar.dispatchEvent(new Event('change'));
+      await waitFor(() => each(get => Number(get('seek').value) >= 45000));
+      await waitFor(() => !nextTrack.disabled);
+      nextTrack.click();
+      await waitFor(() => track('Day Trip'));
+      deviceName.value = 'Privacy test';
+      deviceName.dispatchEvent(new Event('change'));
+      await waitFor(() => each((get, card) => get('nowPlaying').hidden &&
+          card?.title === 'AnySpeaker' && !card.artist && !card.album &&
+          card.artwork[0]?.src === document.querySelector('link[rel="icon"]').href &&
+          !get('trackTitle').textContent && !get('cover').hasAttribute('src')));
+      const fallback = new Image();
+      fallback.src = navigator.mediaSession.metadata.artwork[0].src;
+      await fallback.decode();
+      if (fallback.naturalWidth !== 1024 || fallback.naturalHeight !== 1024) return;
+      deviceName.value = 'Studio phone';
+      deviceName.dispatchEvent(new Event('change'));
+      await waitFor(() => advanced(initial));
+
+      // Exercise the live encoder switch on the negotiated connection. The
+      // browser simulations separately test when Auto requests each target.
+      const originalPeer = pc, beforeRate = await received();
+      ws.send('bitrate:128000');
+      await waitFor(() => stats.dataset.stream?.includes('128 kbps'));
+      await waitFor(async () => await received() > beforeRate + 120);
+      ws.send('bitrate:256000');
+      await waitFor(() => stats.dataset.stream?.includes('256 kbps'));
+      if (pc !== originalPeer) return;
+
+      // Join the common PCM clock, lose the pairing while playing and
+      // recover with the same level and unlocked context but fresh tokens.
+      syncDevices.click();
+      const synced = () => adaptiveAudio() && player.sync && player.anchor &&
+          Number.isFinite(player.skewMs) && !player.pending && player.active.size > 0;
+      await waitFor(synced);
+      const originalToken = pairToken, originalTicket = ticket, output = ctx;
+      if (!originalTicket) return;
+      pairSocket.close(1000);
+      await waitFor(() => pairToken && pairToken !== originalToken &&
+          ticket && ticket !== originalTicket && synced());
+      if (ctx !== output || gainPercent !== 82 || !lowered()) return;
+      syncDevices.click();
+      await waitFor(async () => await received() > 20);
+    }
+    await waitFor(() => stats.textContent && !stats.offsetHeight && !showStats.checked);
+    const before = ws;
+    showStats.click();
+    if (!stats.offsetHeight || share.checked || ws !== before) return;
+    showStats.click();
+    if (stats.offsetHeight) return;
+    for (const preset of ['video', 'music', 'smooth', 'auto']) {
+      const previous = ws;
+      document.getElementById(preset).click();
+      await waitFor(() => ws && ws !== previous);
+      if (preset === 'auto') await waitFor(async () => lowered() && await received() >= 20);
+      else await waitFor(() => adaptiveAudio() && lowered());
+      if (!presetCaptionsVisible()) return;
+    }
+    await waitFor(() => advanced(initial));
+  }
+  volumeUp.click();
+  await waitFor(() => allAt(100) && volumeUp.disabled);
+  const token = pairToken;
+  btn.click();
+  if (navigator.mediaSession.metadata || navigator.mediaSession.playbackState !== 'none') return;
+  if (!paired() || pairToken !== token || btn.textContent !== 'Play') return;
+  if (others.length) {
+    const before = await counts();
+    await waitFor(() => advanced(before));
+    if (!paired() || ws || pc || pairToken !== token) return;
+  }
+  if (new URL(location.href).searchParams.has('listeners')) {
+    // Stall one negotiation while seven other receivers keep playing.
+    // The paired socket, user activation and device slot must survive it.
+    const pairing = pairSocket, previousCounts = await counts();
+    const setRemote = RTCPeerConnection.prototype.setRemoteDescription;
+    let stalled = false;
+    RTCPeerConnection.prototype.setRemoteDescription = () => {
+      stalled = true;
+      return new Promise(() => {});
+    };
+    const start = performance.now();
+    btn.click();
+    const unlocked = ctx;
+    await waitFor(() => stalled && adaptiveAudio());
+    RTCPeerConnection.prototype.setRemoteDescription = setRemote;
+    if (performance.now() - start > 4000 || pairToken !== token || pairSocket !== pairing ||
+        ctx !== unlocked || !await advanced(previousCounts)) return;
+    btn.click();
+    document.getElementById('auto').click();
+    await waitFor(() => paired() && transport.value === 'rtc');
+    await new Promise(resolve => setTimeout(resolve, 400));
+
+    // Simulate a phone that requires Play on the attached stream. Keep
+    // actual WebRTC negotiation, decoding and playback in the browser.
+    const play = audio.play.bind(audio);
+    audio.autoplay = false;
+    audio.play = () => audio.srcObject ?
+        Promise.reject(new DOMException('Tap required', 'NotAllowedError')) : play();
+    btn.click();
+    await waitFor(() => pc?.connectionState === 'connected' && audio.srcObject &&
+        btn.textContent === 'Play' && info.textContent.includes('Tap Play'));
+    const blocked = pc;
+    audio.play = play;
+    btn.click();
+    await waitFor(async () => await received() >= 20);
+    if (pc !== blocked || pairToken !== token) return;
+    // Ask the GTK test to disconnect this page once WebRTC is audible again.
+    const before = await counts();
+    deviceName.value = 'Disconnect test';
+    deviceName.dispatchEvent(new Event('change'));
+    await waitFor(() => !pairToken && !pc && !ws && btn.textContent === 'Play' &&
+        info.textContent.includes('Disconnected by PC'));
+    await waitFor(() => advanced(before));
+  }
+  done();
+})();
+</script>

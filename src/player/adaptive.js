@@ -47,7 +47,7 @@ function pcm(data) {
   }
   const header = new DataView(data);
   const seq = header.getUint32(8, true);
-  if (player.lastSeq === null) setAction('Stop');
+  if (player.lastSeq === null) setAction('Stop Stream');
   player.receive(seq, header.getUint32(12, true), header.getUint32(16, true));
   acknowledge(t);
   player.push(
@@ -61,11 +61,10 @@ function pcm(data) {
   }
   if (t - update > 150) {
     update = t;
-    resumeAudio.hidden = ctx.state === 'running';
-    const msg = ctx.state !== 'running'  ? 'Audio paused on this device. Select Resume audio.' :
+    const msg = ctx.state !== 'running'  ? 'Starting audio…' :
         player.pending                   ? 'Buffering…' :
-        lastSound && t - lastSound < 900 ? playingStatus :
-                                           'Connected · ' + computerName + ' is sending silence';
+        mediaPaused || !gainPercent || !masterPercent || (lastSound && t - lastSound < 900) ? streamStatus() :
+        'Connected · ' + computerName + ' is sending silence';
     if (info.textContent !== msg) info.textContent = msg
   }
 }
@@ -74,9 +73,41 @@ function ms(seconds) {
   return Math.round(1000 * seconds) + ' ms'
 }
 
+function adaptiveQuality(p) {
+  const gaps = p.gaps - (p.lastGaps || 0);
+  const skipped = p.skipped > (p.lastSkipped || 0);
+  const lost = p.lastSeq === null || p.lastSeq === p.lastQualitySeq;
+  p.lastGaps = p.gaps;
+  p.lastSkipped = p.skipped;
+  p.lastQualitySeq = p.lastSeq;
+  const weak = lost || gaps > 0 || skipped || p.rtt >= 180;
+  const fair = p.rtt >= 80 || p.recentJitter >= .05;
+  p.recentJitter = 0;
+  showQuality(weak ? 'Weak' : fair ? 'Fair' : 'Good',
+      lost ? 'Waiting for audio' : gaps ? 'Audio interrupted' : skipped ? 'PC skipped audio' :
+      p.rtt != null ? Math.round(p.rtt) + ' ms round trip' : 'Receiving audio');
+}
+
+function gapHint(e) {
+  // These symptoms overlap. Describe the strongest timing clue, without
+  // inferring the condition of the Wi-Fi from a single delayed callback.
+  if (e.capture >= e.scheduled && e.capture >= .05) return 'Long interval at PC capture';
+  if (e.dispatchMs >= Math.max(30, e.scheduled * 1000)) return 'Delayed PC dispatch';
+  if (e.slow || e.timerMs >= Math.max(50, e.scheduled * 500))
+    return e.hidden ? 'Late browser timer while hidden' : 'Late browser timer';
+  if (e.arrival > e.capture + .025) return 'Delayed delivery to browser';
+  return 'Low scheduled audio reserve';
+}
+
 function diagnostics(p) {
   return [
     'Target ' + ms(p.target) + ' · Queued ' + ms(p.queued),
+    ...(p.sync ? [
+      p.anchor ? 'Clock sample RTT ' + Math.round(p.anchor.rtt) + ' ms · Adjustment ' + p.trimMs +
+          ' ms' : 'Waiting for the PC clock',
+      p.skewMs == null ? 'Waiting for synced audio' :
+          'Estimated scheduling error ' + p.skewMs.toFixed(1) + ' ms'
+    ] : []),
     ...(p.video ?
             ['Estimated PC to Web Audio ' +
              (p.renderMs != null && p.rtt != null ? Math.round(p.renderMs + p.rtt / 2) + ' ms' :
@@ -98,7 +129,7 @@ function diagnostics(p) {
               '\nRecent underruns',
               ...p.events.map(
                   e => '#' + e.id + ' at ' + e.at.toFixed(1) + ' s · ' + e.state +
-                      ' · Prior queue ' + ms(e.queue) + '\nPC capture ' + ms(e.capture) +
+                      ' · ' + gapHint(e) + '\nPrior queue ' + ms(e.queue) + '\nPC capture ' + ms(e.capture) +
                       ' · Dispatch ' + e.dispatchMs + ' ms' +
                       '\nBrowser ' + ms(e.arrival) + ' · Timer delay ' + Math.round(e.timerMs) +
                       ' ms' +

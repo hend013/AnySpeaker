@@ -30,6 +30,7 @@ jobs:
         run: |
           node tests/player.cjs
           node tests/playout.cjs
+          node --expose-gc tests/soak.cjs
           bash tests/firewall.sh
           bash tests/install-linux.sh
           python3 packaging/build.py source
@@ -42,15 +43,21 @@ jobs:
         run: |
           cargo fmt --check
           cargo fmt --manifest-path portable/Cargo.toml --check
-      - name: Cache portable test dependencies
+      - name: Cache Rust test dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: portable
+          workspaces: |
+            .
+            portable
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install Linux tray build dependencies
+      - name: Install Linux desktop build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev
-      - name: Test the portable desktop and phone protocol
+          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libgtk-3-dev libsoup-3.0-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-nice
+      - name: Test the GTK application and audio engine
+        run: cargo test --locked
+      - name: Test the reference implementation and phone protocol
         run: cargo test --manifest-path portable/Cargo.toml --locked

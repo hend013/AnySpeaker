@@ -1,3 +1,9 @@
+// The desktop uses one transport and requires a BUNDLE group even for
+// one audio track. Some WebKit builds omit it with the default policy.
+function createPeer() {
+  return new RTCPeerConnection({iceServers: [], bundlePolicy: 'max-bundle'});
+}
+
 // This app negotiates one send-only Opus stream. Preserve the browser's
 // payload type, ICE credentials and any unrelated format parameters.
 function stereoAnswer(sdp) {
@@ -48,6 +54,35 @@ function tuneBuffer(health, m) {
     health.stable = 0;
     requestBuffer(health, current - rtcFrameMs);
   }
+}
+
+function rtcTarget(health) {
+  return 'WebRTC · Opus · ' + health.bitrate / 1000 + ' kbps target';
+}
+
+function tuneBitrate(health, m) {
+  const severe = m.loss_ppm >= 50000 || m.jitter_ms >= 60 || m.discarded_packets >= 10;
+  const strained = severe || m.loss_ppm >= 10000 || m.jitter_ms >= 20 || m.discarded_packets >= 2;
+  const weak = !m.received || severe || m.media_rtt_ms >= 180;
+  const fair = strained || m.media_rtt_ms >= 80 || m.lost > 0;
+  const detail = !m.received ? 'Waiting for audio' :
+      m.loss_ppm != null ? (m.loss_ppm / 10000).toFixed(1) + '% packet loss' :
+      m.jitter_ms != null ? m.jitter_ms + ' ms jitter' : 'Receiving audio';
+  showQuality(weak ? 'Weak' : fair ? 'Fair' : 'Good', detail);
+  // Only Auto gives the PC permission to change the Opus target. An
+  // isolated loss is common. Require two bad intervals or a severe one,
+  // and restore full quality only after a much longer clean run.
+  if (!health.auto || !m.received || m.page_hidden || m.timer_late_ms > 500 ||
+      ws?.readyState !== 1) return;
+  health.strained = strained ? health.strained + 1 : 0;
+  health.clean = fair || weak ? 0 : health.clean + 1;
+  const target = severe || health.strained >= 2 ? 128000 : health.clean >= 6 ? 256000 : null;
+  if (!target || target === health.bitrate ||
+      health.pendingRate && performance.now() - health.sentRateAt < 6000) return;
+  health.pendingRate = target;
+  health.sentRateAt = performance.now();
+  health.strained = health.clean = 0;
+  ws.send('bitrate:' + target);
 }
 // A receiver can raise its own target above a second after an outage. A
 // backlog that large is audible even when it matches the browser's target.
@@ -166,32 +201,119 @@ function rtcReport(r, m) {
   ].join('\n');
 }
 
-async function answerOffer(peer, offer, socket) {
-  await peer.setRemoteDescription({type: 'offer', sdp: offer});
-  if (socket !== ws) return;
-  const answer = await peer.createAnswer();
-  if (socket !== ws) return;
-  // The browser configures its decoder from the local answer. Changing only
-  // the copy sent to the PC left both output channels playing identical mono.
-  await peer.setLocalDescription({type: 'answer', sdp: stereoAnswer(answer.sdp)});
-  if (socket !== ws) return;
-  // The server exchanges complete descriptions, not trickled candidates.
-  if (peer.iceGatheringState !== 'complete') {
-    await new Promise(resolve => {
-      const done = () => {
-        clearTimeout(timeout);
-        peer.removeEventListener('icegatheringstatechange', change);
-        resolve()
-      };
-      const change = () => {
-        if (peer.iceGatheringState === 'complete') done()
-      };
-      const timeout = setTimeout(done, 1800);
-      peer.addEventListener('icegatheringstatechange', change);
-      change()
-    })
+// The PC listens on one IPv4 UDP socket. Ignore unrelated interfaces for
+// the early-send decision, but leave the browser's original SDP intact.
+function udpHostKey(line) {
+  const host = /^candidate:\S+ 1 udp \d+ (\S+) (\d{1,5}) typ host(?: [^\r\n]*)?$/i.exec(line);
+  if (!host || !Number(host[2]) || Number(host[2]) > 65535) return;
+  const address = host[1].toLowerCase().replace(/\.$/, '');
+  if (!/^[\w.-]+\.local$/.test(address)) {
+    const octets = address.split('.');
+    if (octets.length !== 4 || address === '0.0.0.0' ||
+        octets.some(part => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return;
   }
-  if (socket === ws && peer === pc) socket.send(peer.localDescription.sdp)
+  return address + ':' + host[2];
+}
+
+let pendingIce;
+function cancelIceGathering() {
+  pendingIce?.(false);
+}
+
+// Exchange one answer. Some browsers deliver candidates as events before
+// they appear in localDescription, including during setLocalDescription.
+async function gatherAnswer(peer, sdp) {
+  const hosts = new Map();
+  const ufrag = /^a=ice-ufrag:(\S+)/m.exec(sdp)?.[1];
+  const mid = /^a=mid:(\S+)/m.exec(sdp)?.[1];
+  let timeout, grace, resolve;
+  const gathered = new Promise(done => { resolve = done });
+  function finish(send = true) {
+    if (pendingIce !== finish) return;
+    pendingIce = null;
+    peer.onicecandidate = peer.onicegatheringstatechange = null;
+    clearTimeout(timeout);
+    clearTimeout(grace);
+    resolve(send);
+  }
+  function ready() {
+    // Allow other interfaces to contribute without waiting for slow ones.
+    grace ??= setTimeout(() => finish(), 75);
+  }
+  cancelIceGathering();
+  pendingIce = finish;
+  peer.onicecandidate = ({candidate}) => {
+    if (pendingIce !== finish) return;
+    if (!candidate) return finish();
+    const line = candidate.candidate;
+    const key = udpHostKey(line);
+    if (!key || candidate.sdpMLineIndex > 0 ||
+        (mid && candidate.sdpMid != null && candidate.sdpMid !== mid)) return;
+    const generation = candidate.usernameFragment || /\bufrag (\S+)/.exec(line)?.[1];
+    if (ufrag && generation && generation !== ufrag) return;
+    if (!hosts.has(key)) hosts.set(key, 'a=' + line);
+    ready();
+  };
+  peer.onicegatheringstatechange = () => {
+    if (peer.iceGatheringState === 'complete') finish();
+  };
+  try {
+    await peer.setLocalDescription({type: 'answer', sdp});
+    if (pendingIce === finish) {
+      if (peer.iceGatheringState === 'complete') finish();
+      else {
+        timeout = setTimeout(() => finish(), 1000);
+        if (peer.localDescription.sdp.split(/\r?\n/).some(line => udpHostKey(line.slice(2)))) ready();
+      }
+    }
+    if (!await gathered) return;
+    const local = peer.localDescription.sdp;
+    if (!hosts.size) return local;
+    const lines = local.trimEnd().split(/\r?\n/);
+    for (const line of lines) hosts.delete(udpHostKey(line.slice(2)));
+    if (!hosts.size) return local;
+    // AnySpeaker negotiates exactly one audio section.
+    const end = lines.indexOf('a=end-of-candidates');
+    lines.splice(end < 0 ? lines.length : end, 0, ...hosts.values());
+    return lines.join('\r\n') + '\r\n';
+  } finally {
+    finish(false);
+  }
+}
+
+// Only retain the negotiation stage. Addresses and SDP stay out of
+// the on-screen status and playback reports.
+function setupTimeout(peer, health) {
+  if (!health.offer) return {detail: 'WebRTC timed out waiting for the PC offer'};
+  if (!health.answered) return {detail: 'WebRTC timed out preparing the browser reply'};
+  if (['connected', 'completed'].includes(peer.iceConnectionState))
+    return {detail: 'WebRTC timed out securing the audio connection'};
+  return {
+    network: true,
+    detail: health.udpHost ? 'WebRTC timed out checking the network path' :
+                             'WebRTC timed out. The browser shared no local UDP address'
+  };
+}
+
+async function answerOffer(peer, offer, socket, health) {
+  health.offer = true;
+  const current = () => peer === pc && socket === ws && socket.readyState === 1;
+  try {
+    await peer.setRemoteDescription({type: 'offer', sdp: offer});
+    if (!current()) return;
+    const answer = await peer.createAnswer();
+    if (!current()) return;
+    // Configure the local decoder for stereo as well as the copy sent to the PC.
+    const sdp = await gatherAnswer(peer, stereoAnswer(answer.sdp));
+    if (sdp && current()) {
+      socket.send(sdp);
+      health.answered = true;
+      health.udpHost = sdp.split(/\r?\n/).some(line => udpHostKey(line.slice(2)));
+    }
+  } catch (error) {
+    // Resync can replace the peer without replacing the signalling socket.
+    if (current()) throw error;
+  }
 }
 
 function recoverRTC(peer) {
@@ -199,13 +321,24 @@ function recoverRTC(peer) {
   lost(ws);
 }
 
+function waitingForAudio() {
+  return trackPrompt || pc?.connectionState !== 'connected' ||
+      (audio.srcObject && audio.readyState < 2);
+}
+
 function showRTCStatus() {
-  if (pc?.connectionState !== 'connected') return;
-  info.textContent = audio.controls && audio.paused ? 'Use the audio control to play' : playingStatus;
+  if (waitingForAudio()) return;
+  if (audio.srcObject && !audio.paused) closeOutput();
+  const message = streamStatus();
+  if (info.textContent !== message) info.textContent = message;
 }
 
 function monitorRTC(peer) {
   const health = {
+    auto: opus.value === 'rtc256',
+    bitrate: opus.value === 'rtc' ? 128000 : opus.value === 'rtc320' ? 320000 : 256000,
+    clean: 0,
+    strained: 0,
     packets: 0,
     progressAt: null,
     good: 0,
@@ -220,33 +353,31 @@ function monitorRTC(peer) {
     health.track = e.track;
     health.receiver = e.receiver;
     requestBuffer(health, rtcFrameMs);
-    e.track.onended = () => recoverRTC(peer);
+    e.track.onended = () => {
+      if (health.track === e.track) recoverRTC(peer);
+    };
+    if (trackPrompt) finishTrackPrompt();
+    // srcObject takes priority over the silent clip. Clearing src first
+    // would interrupt the playback session unlocked by the original tap.
     audio.srcObject = new MediaStream([e.track]);
-    // A replacement track can arrive without a new Play gesture.
-    requestPlaybackSession();
-    audio.play().catch(() => {
-      if (peer === pc) {
-        audio.controls = true;
-        showRTCStatus()
-      }
-    });
+    playTrack(peer);
   };
   peer.onconnectionstatechange = () => {
     if (peer !== pc) return;
     if (peer.connectionState === 'connected') {
-      setAction('Stop');
+      if (!trackPrompt) setAction('Stop Stream');
       clearTimeout(disconnectTimer);
       clearTimeout(timer);
       health.progressAt = performance.now();
       showRTCStatus();
     } else if (peer.connectionState === 'failed') {
       if (health.progressAt === null)
-        fallbackRTC();
+        fallbackRTC(true, 'WebRTC could not connect', {network: true});
       else
         recoverRTC(peer);
-    } else if (peer.connectionState === 'disconnected') {
+    } else if (peer.connectionState === 'disconnected' && health.progressAt !== null) {
       clearTimeout(disconnectTimer);
-      info.textContent = 'WebRTC interrupted…';
+      if (!trackPrompt) info.textContent = 'WebRTC interrupted…';
       disconnectTimer = setTimeout(() => {
         if (peer.connectionState !== 'connected') recoverRTC(peer)
       }, 4000);
@@ -256,7 +387,7 @@ function monitorRTC(peer) {
 }
 
 async function rtcStats(peer, health, elapsed, resync) {
-  if (peer?.connectionState !== 'connected') return;
+  if (trackPrompt || peer?.connectionState !== 'connected') return;
   const stalled = () => health.packets ? recoverRTC(peer) : fallbackRTC();
   const checkMuted = () => {
     if ((!health.track || health.track.muted) && performance.now() - health.progressAt >= 6000)
@@ -300,12 +431,17 @@ async function rtcStats(peer, health, elapsed, resync) {
         sharing.rtc = health.previous;
       }
       if (r.packetsReceived > health.packets) {
+        closeOutput();
         health.progressAt = now;
         if (++health.good >= 2) attempts = 0;
       }
       health.packets = r.packetsReceived;
-      report.textContent = rtcReport(r, metrics);
-      if (interval) tuneBuffer(health, metrics);
+      report.textContent = rtcTarget(health) + (health.auto ? ' · Auto' : '') + '\n' +
+          rtcReport(r, metrics);
+      if (interval) {
+        tuneBuffer(health, metrics);
+        tuneBitrate(health, metrics);
+      }
       behind = needsResync(health, metrics);
     });
     if (behind && peer === pc && !audio.paused) return resync();

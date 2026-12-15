@@ -1,18 +1,63 @@
-//! On-demand GitHub release checks for the installed GTK build on Linux.
+//! On-demand GitHub release checks for each GTK package on Linux.
 use crate::Result;
 use gio::{prelude::*, Cancellable};
 #[cfg(test)]
 use semver::Version;
 use soup::prelude::SessionExt;
-use std::path::PathBuf;
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
 
 pub use crate::release::{Access, Check, VERSION};
 use crate::release::{Asset, Update, API, ARCHIVE};
 #[cfg(test)]
 use crate::release::{Release, MAX_ARCHIVE};
 
-fn parse(bytes: &[u8], access: Access) -> Result<Check> {
-    crate::release::parse(bytes, access, ARCHIVE)
+const ZIP: &str = "AnySpeaker-linux-x64.zip";
+const APPIMAGE: &str = "AnySpeaker-linux-x64.AppImage";
+const FLATPAK: &str = "AnySpeaker-linux-x64.flatpak";
+
+pub enum Package {
+    Installed,
+    Zip(PathBuf),
+    AppImage(PathBuf),
+    Flatpak,
+    Source,
+}
+
+impl Package {
+    pub fn current() -> Self {
+        if crate::is_flatpak() {
+            return Self::Flatpak;
+        }
+        if crate::maintenance::installed() {
+            return Self::Installed;
+        }
+        if let Some(image) = env::var_os("APPIMAGE") {
+            return Self::AppImage(image.into());
+        }
+        if let Ok(exe) = env::current_exe() {
+            if exe.ends_with("runtime/libexec/anyspeaker") {
+                let root = exe.ancestors().nth(3).unwrap();
+                if root.join("install.sh").is_file() {
+                    return Self::Zip(root.to_path_buf());
+                }
+            }
+        }
+        Self::Source
+    }
+
+    pub fn filename(&self) -> &'static str {
+        match self {
+            // Installed copies still unpack the tarball using the same installer.
+            Self::Installed | Self::Source => ARCHIVE,
+            Self::Zip(_) => ZIP,
+            Self::AppImage(_) => APPIMAGE,
+            Self::Flatpak => FLATPAK,
+        }
+    }
 }
 
 fn read(stream: &gio::InputStream, limit: usize, cancel: &Cancellable) -> Result<Vec<u8>> {
@@ -62,6 +107,10 @@ impl Access {
             let launcher = gio::SubprocessLauncher::new(
                 gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
             );
+            crate::maintenance::host_environment(|key, value| match value {
+                Some(value) => launcher.setenv(key, value, true),
+                None => launcher.unsetenv(key),
+            });
             launcher.setenv("GH_PROMPT_DISABLED", "1", true);
             launcher.set_cwd(glib::home_dir());
             let child = launcher
@@ -115,12 +164,17 @@ impl Access {
         Err("Too many GitHub download redirects.".into())
     }
 
-    pub fn check(self, cancel: &Cancellable) -> Result<Check> {
+    pub fn check(self, cancel: &Cancellable, filename: &str) -> Result<Check> {
         match self.fetch(None, cancel)? {
-            Some(bytes) => parse(&bytes, self),
+            Some(bytes) => crate::release::parse(&bytes, self, filename),
             None => Ok(Check::NoAccess),
         }
     }
+}
+
+pub enum Download {
+    Installer(Action),
+    File { name: String, bytes: Vec<u8> },
 }
 
 impl Update {
@@ -128,16 +182,16 @@ impl Update {
         glib::format_size(self.asset.size as u64)
     }
 
-    pub fn download(self, cancel: &Cancellable) -> Result<Action> {
+    pub fn download(self, cancel: &Cancellable) -> Result<Download> {
         let bytes = self
             .access
             .fetch(Some(&self.asset), cancel)?
             .ok_or("The download is no longer available.")?;
-        self.prepare(&bytes)
+        self.prepare(bytes)
     }
 
-    fn prepare(&self, bytes: &[u8]) -> Result<Action> {
-        let hash = glib::compute_checksum_for_data(glib::ChecksumType::Sha256, bytes)
+    fn prepare(&self, bytes: Vec<u8>) -> Result<Download> {
+        let hash = glib::compute_checksum_for_data(glib::ChecksumType::Sha256, &bytes)
             .ok_or("Could not calculate the download checksum.")?;
         if bytes.len() != self.asset.size || self.asset.digest != Some(format!("sha256:{hash}")) {
             return Err(
@@ -146,11 +200,58 @@ impl Update {
             );
         }
 
-        crate::maintenance::unpack(bytes, &self.version)
+        match self.asset.name.as_str() {
+            ARCHIVE => crate::maintenance::unpack(&bytes, &self.version).map(Download::Installer),
+            ZIP | APPIMAGE => {
+                let name = self.asset.name.replacen(
+                    "AnySpeaker-",
+                    &format!("AnySpeaker-{}-", self.version),
+                    1,
+                );
+                Ok(Download::File { name, bytes })
+            }
+            _ => Err("Open the release in your browser to download this package.".into()),
+        }
     }
 }
 
-pub use crate::maintenance::{installed, Action};
+// An explicit save may create a new file, never replace an existing download.
+fn write_new(path: &Path, bytes: &[u8], cancel: &Cancellable) -> io::Result<()> {
+    let mut file = fs::File::create_new(path)?;
+    let mut write = || {
+        for chunk in bytes.chunks(1024 * 1024) {
+            if cancel.is_cancelled() {
+                return Err(io::Error::other("Cancelled"));
+            }
+            file.write_all(chunk)?;
+        }
+        file.sync_all()
+    };
+    write().inspect_err(|_| {
+        let _ = fs::remove_file(path);
+    })
+}
+
+pub fn save(name: &str, bytes: &[u8], cancel: &Cancellable) -> Result<PathBuf> {
+    let folder = glib::user_special_dir(glib::UserDirectory::Downloads)
+        .unwrap_or_else(|| glib::home_dir().join("Downloads"));
+    fs::create_dir_all(&folder).map_err(|e| format!("Could not open Downloads. {e}"))?;
+    for index in 0..100 {
+        let path = folder.join(if index == 0 {
+            name.to_owned()
+        } else {
+            format!("{index}-{name}")
+        });
+        match write_new(&path, bytes, cancel) {
+            Ok(()) => return Ok(folder),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Could not save to Downloads. {e}")),
+        }
+    }
+    Err("Remove old AnySpeaker downloads first.".into())
+}
+
+pub use crate::maintenance::Action;
 
 #[cfg(test)]
 mod tests {
@@ -169,7 +270,7 @@ mod tests {
     }
 
     fn check(data: &Value) -> Result<Check> {
-        parse(data.to_string().as_bytes(), Access::Public)
+        crate::release::parse(data.to_string().as_bytes(), Access::Public, ARCHIVE)
     }
 
     #[test]
@@ -185,7 +286,7 @@ mod tests {
             panic!()
         };
         assert_eq!(update.asset.id, 2);
-        assert!(matches!(update.prepare(b"bad"), Err(e) if e.contains("checksum")));
+        assert!(matches!(update.prepare(b"bad".to_vec()), Err(e) if e.contains("checksum")));
         for tag in [
             "v10.0.0-beta.1",
             "v10.0.0+test",
@@ -211,6 +312,53 @@ mod tests {
     }
 
     #[test]
+    fn only_prepare_the_expected_verified_desktop_download() {
+        for (package, expected) in [
+            (Package::Installed, ARCHIVE),
+            (Package::Zip("folder".into()), ZIP),
+            (Package::AppImage("test.AppImage".into()), APPIMAGE),
+            (Package::Flatpak, FLATPAK),
+        ] {
+            let mut data = release("v10.0.0");
+            data["assets"][1]["name"] = json!(expected);
+            let bytes = data.to_string();
+            let Check::Available(update) =
+                crate::release::parse(bytes.as_bytes(), Access::Public, package.filename())
+                    .unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(update.asset.name, expected);
+            assert_eq!(check(&data).is_ok(), expected == ARCHIVE);
+            assert!(update.prepare(b"bad".to_vec()).is_err());
+            if matches!(expected, ZIP | APPIMAGE) {
+                let Download::File { name, bytes } = update.prepare(b"abc".to_vec()).unwrap()
+                else {
+                    panic!()
+                };
+                assert_eq!(name, expected.replace("AnySpeaker-", "AnySpeaker-10.0.0-"));
+                assert_eq!(bytes, b"abc");
+            }
+        }
+    }
+
+    #[test]
+    fn save_preserves_old_downloads_and_discards_cancelled_writes() {
+        let dir = crate::maintenance::Stage(
+            glib::mkdtemp(env::temp_dir().join("anyspeaker-download-XXXXXX")).unwrap(),
+        );
+        let path = dir.0.join(ZIP);
+        let cancel = Cancellable::new();
+        write_new(&path, b"old", &cancel).unwrap();
+        assert!(write_new(&path, b"new", &cancel).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"old");
+        let path = dir.0.join(APPIMAGE);
+        cancel.cancel();
+        assert!(write_new(&path, b"new", &cancel).is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn limit_response_bytes() {
         let cancel = Cancellable::new();
         let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_static(b"long"));
@@ -221,7 +369,7 @@ mod tests {
     #[ignore = "requires GitHub CLI sign-in and downloads the current Linux release without installing it"]
     fn github_download() {
         let cancel = Cancellable::new();
-        let access = match Access::Public.check(&cancel).unwrap() {
+        let access = match Access::Public.check(&cancel, ARCHIVE).unwrap() {
             Check::NoAccess => Access::GitHubCli,
             _ => Access::Public,
         };
@@ -234,7 +382,7 @@ mod tests {
             .into_iter()
             .find(|a| a.name == ARCHIVE)
             .unwrap();
-        let Action::Install(stage, folder) = (Update {
+        let Download::Installer(Action::Install(stage, folder)) = (Update {
             version,
             asset,
             access,
@@ -243,11 +391,11 @@ mod tests {
         .unwrap() else {
             panic!()
         };
-        assert!(stage
-            .0
-            .join(folder)
-            .join("support/anyspeaker-gtk")
-            .is_file());
+        let root = stage.0.join(folder);
+        assert!(
+            root.join("runtime/libexec/anyspeaker").is_file()
+                || root.join("support/anyspeaker-gtk").is_file()
+        );
         let path = stage.0.clone();
         drop(stage);
         assert!(!path.exists());

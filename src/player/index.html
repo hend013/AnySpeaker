@@ -1,38 +1,99 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8">
+<html lang="en" data-accent="{{accent}}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#242321">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf9f6">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#242321">
 <title>AnySpeaker</title>
-<link rel="icon" type="image/png" href="/anyspeaker.png?v=4">
-<link rel="apple-touch-icon" sizes="180x180" href="/anyspeaker.png?v=4">
+<link rel="icon" type="image/png" sizes="1024x1024" href="/anyspeaker.png?v=5">
+<link rel="apple-touch-icon" href="/anyspeaker.png?v=5">
 <meta name="apple-mobile-web-app-title" content="AnySpeaker">
 <style>
 /* style.css */
 </style>
 <main>
-<header><h1>AnySpeaker</h1><small>48 kHz · Stereo</small>
+<header>
+<div class="brand">
+<picture>
+<source media="(prefers-color-scheme: light)" srcset="data:image/png;base64,{{header_light}}">
+<img src="data:image/png;base64,{{header_dark}}" width="32" height="32" alt="">
+</picture>
+<h1>AnySpeaker</h1>
+</div>
+<small>48 kHz · Stereo</small>
 <button id="settings" aria-label="Settings" aria-haspopup="dialog" aria-controls="options">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.6 2.6 2 .9L19 4l2 3.5-2 1.9.3 2.6 2.7 1-1 4-2.8-.2-1.6 1.8.5 2.4-3.8 1-1.3-2.3L10 20l-1.7 2-3.4-2 1.1-2.6-1.3-1.8-2.7.1-.5-4 2.6-.8.6-2.2L3 6.6 6 4l2 1.4 1.5-.9Z"/><circle cx="12" cy="12" r="3.3"/></svg>
 </button></header>
-<canvas id="spectrum" width="800" height="300" aria-label="Live audio spectrum"></canvas>
-<p id="status" role="status" data-computer="{{computer_name}}">Ready to play</p>
-<div id="outputHint">PC audio will switch to this device.<br>Your audio stays on your local network.</div>
+<div id="nowPlaying" role="group" aria-label="Now playing" hidden>
+<img id="cover" alt="" decoding="async" hidden>
+<div id="trackDetails" aria-live="polite" aria-atomic="true">
+<div id="trackByline"><span id="trackState"></span><bdi id="trackSource"></bdi></div>
+<h2 id="trackTitle" dir="auto"></h2>
+<div id="trackArtist" dir="auto"></div>
+<div id="trackAlbum" dir="auto"></div>
+</div>
+</div>
+<div class="spectrum"><canvas id="spectrum" width="800" height="300" aria-label="Live audio spectrum"></canvas></div>
+<p id="status" role="status" data-computer="{{computer_name}}">Pairing…</p>
+<div id="fallback" role="status" hidden></div>
+<div id="outputHint">PC audio will switch to this device.<br>Others can scan the same code to join.</div>
+<div id="nameHome">
+<label id="nameRow" for="deviceName">Device name
+<input id="deviceName" type="text" placeholder="Automatic" maxlength="32" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-description="Shown on your PC while paired. Clear to restore the automatic name.">
+</label>
+</div>
 <div id="stats" hidden></div>
+<div id="quality" hidden></div>
+<div id="remote" role="group" aria-label="Playback controls" hidden>
+<div id="timeline" hidden>
+<span id="elapsed"></span>
+<input id="seek" aria-label="Seek on computer" aria-description="Changes playback for all listeners" type="range" min="0" max="1" step="any" value="0" autocomplete="off" hidden disabled>
+<progress id="progress" aria-label="Playback progress" max="1" value="0" hidden></progress>
+<span id="duration"></span>
+</div>
+<div class="transportKeys" role="group" aria-label="Computer media">
+<button id="previousTrack" aria-label="Previous track" disabled>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M19 5 8 12l11 7Z"/></svg>
+</button>
+<button id="playPause" aria-label="Play" disabled>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path class="playIcon" d="M7 4v16l13-8Z"/><path class="pauseIcon" d="M6 5h3v14H6zm9 0h3v14h-3z"/></svg>
+</button>
+<button id="nextTrack" aria-label="Next track" disabled>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M5 5l11 7-11 7Z"/></svg>
+</button>
+</div>
+<small id="mediaStatus" role="status"></small>
+<small id="masterLabel">Master volume · All listeners</small>
+<div class="masterVolume" role="group" aria-labelledby="masterLabel">
+<button id="volumeDown" aria-label="Lower master volume">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zm13 3h6"/></svg>
+</button>
+<input id="volume" type="range" min="0" max="100" step="1" value="100" aria-labelledby="masterLabel" aria-describedby="deviceLevel" autocomplete="off">
+<output id="volumeLevel" for="volume" aria-hidden="true">100%</output>
+<button id="volumeUp" aria-label="Raise master volume">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zm13 3h6m-3-3v6"/></svg>
+</button>
+</div>
+<small id="deviceLevel" role="status" hidden></small>
+</div>
 <button id="toggle">Play</button><audio playsinline autoplay></audio>
-<button id="resumeAudio" hidden>Resume audio</button>
-<small id="guidance" role="status">Keep this page in the foreground while playing.</small>
+<small id="guidance" role="status">If audio cuts out, keep this page in the foreground.</small>
 <section>
 <fieldset id="presets" aria-describedby="presetHint">
 <legend>Playback preset</legend>
 <div class="choices">
-<label><input type="radio" name="preset" id="auto" checked><span>
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8M21 10v4"/></svg>Auto</span></label>
-<label><input type="radio" name="preset" id="video"><span>
-<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3Z" fill="currentColor"/></svg>Video</span></label>
-<label><input type="radio" name="preset" id="music"><span>
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-3v12M9 10l11-3"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/></svg>Music</span></label>
-<label><input type="radio" name="preset" id="smooth"><span>
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8 16a6 6 0 0 1 8 0M12 20h.01"/></svg>Smooth</span></label>
+<label><input type="radio" name="preset" id="auto" aria-labelledby="autoLabel" aria-describedby="autoDescription" checked><span>
+<b id="autoLabel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8M21 10v4"/></svg>Auto</b>
+<small id="autoDescription">Low delay</small></span></label>
+<label><input type="radio" name="preset" id="video" aria-labelledby="videoLabel" aria-describedby="videoDescription"><span>
+<b id="videoLabel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3Z" fill="currentColor"/></svg>Video</b>
+<small id="videoDescription">Keeps voices in sync</small></span></label>
+<label><input type="radio" name="preset" id="music" aria-labelledby="musicLabel" aria-describedby="musicDescription"><span>
+<b id="musicLabel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-3v12M9 10l11-3"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/></svg>Music</b>
+<small id="musicDescription">Lossless stereo</small></span></label>
+<label><input type="radio" name="preset" id="smooth" aria-labelledby="smoothLabel" aria-describedby="smoothDescription"><span>
+<b id="smoothLabel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8 16a6 6 0 0 1 8 0M12 20h.01"/></svg>Smooth</b>
+<small id="smoothDescription">Fewer dropouts</small></span></label>
 </div>
 </fieldset>
 <small id="presetHint" role="status"></small>
@@ -43,8 +104,14 @@
 </section>
 <dialog id="options" aria-labelledby="settingsTitle">
 <header><h2 id="settingsTitle">Settings</h2><button id="done" autofocus>Done</button></header>
+<div id="settingsName"></div>
 <label class="share" for="showStats">Show playback stats
 <input id="showStats" class="switch" type="checkbox" role="switch" autocomplete="off" aria-controls="stats"></label>
+<label class="share" for="showQuality">Show connection quality
+<input id="showQuality" class="switch" type="checkbox" role="switch" autocomplete="off" aria-controls="quality"></label>
+<label class="share" for="lowPower">Low power mode
+<input id="lowPower" class="switch" type="checkbox" role="switch" autocomplete="off" aria-describedby="powerNote"></label>
+<small id="powerNote">Refresh the spectrum less often on this device.</small>
 <details><summary id="diagnostics">Playback diagnostics</summary>
 <label class="share" for="share">Send diagnostics to this PC
 <input id="share" class="switch" type="checkbox" role="switch" autocomplete="off" aria-describedby="shareNote"></label>
@@ -55,6 +122,24 @@
 <small><a style="color:inherit" href="opus-LICENSE.txt?v=1" target="_blank" rel="noreferrer">Opus decoder licence</a></small></details>
 <details id="advanced"><summary>Advanced playback</summary>
 <small>Presets set these controls for you. Adjust them here to customise playback.</small>
+<label class="share" for="syncDevices">Sync devices
+<input id="syncDevices" class="switch" type="checkbox" role="switch" autocomplete="off" aria-describedby="syncNote"></label>
+<small id="syncNote">Enable on each device to play 16-bit PCM on the same 250 ms delay. Use a strong Wi-Fi signal. Speakers can add extra delay.</small>
+<label id="trimRow" hidden>Timing adjustment
+<select id="trim" autocomplete="off" aria-describedby="trimNote">
+<option value="-100">100 ms earlier</option>
+<option value="-50">50 ms earlier</option>
+<option value="-20">20 ms earlier</option>
+<option value="-10">10 ms earlier</option>
+<option value="-5">5 ms earlier</option>
+<option value="0" selected>No adjustment</option>
+<option value="5">5 ms later</option>
+<option value="10">10 ms later</option>
+<option value="20">20 ms later</option>
+<option value="50">50 ms later</option>
+<option value="100">100 ms later</option>
+</select></label>
+<small id="trimNote" hidden>If this device sounds late, play it earlier.</small>
 <label>Connection <select id="transport"><option value="adaptive">Adaptive</option><option value="rtc" selected>WebRTC · Opus</option></select></label>
 <label>Audio format <select id="codec">
 <option value="music" selected>Opus · 192 kbps</option>
@@ -65,7 +150,8 @@
 </select></label>
 <label id="opusRow" hidden>Audio quality <select id="opus">
 <option value="rtc">Opus · 128 kbps</option>
-<option value="rtc256" selected>Opus · 256 kbps</option>
+<option value="rtc256" selected>Auto · 128–256 kbps</option>
+<option value="fixed256">Opus · 256 kbps</option>
 <option value="rtc320">Opus · 320 kbps</option>
 </select></label>
 <label>Buffer <select id="buffer">
@@ -73,6 +159,7 @@
 <option value="65">Fast</option>
 <option value="125">Balanced</option>
 <option value="190">Smooth</option>
+<option value="250" hidden disabled>Sync devices · 250 ms</option>
 </select></label>
 <small id="videoNote">Video sync skips delayed audio to keep up with the picture. If you hear gaps, try Balanced or Smooth.</small>
 <small id="rtcNote">WebRTC keeps delay low. Adaptive lets you choose the audio format and buffer.</small>
@@ -87,5 +174,10 @@
 /* ima.js */
 /* adaptive.js */
 /* webrtc.js */
+/* lockscreen.js */
+/* now.js */
+/* remote.js */
+/* theme.js */
 /* player.js */
+/* pairing.js */
 </script>

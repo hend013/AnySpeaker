@@ -1,17 +1,29 @@
 use crate::Result;
 use std::{
     process::Command,
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
-fn pulse(args: &[&str]) -> Result<String> {
-    let mut command = Command::new("timeout");
+#[path = "route/application.rs"]
+pub(crate) mod application;
+#[path = "route/volume.rs"]
+mod volume;
+pub use volume::Master;
+
+fn command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.env("LC_ALL", "C");
     // WirePlumber distinguishes Flatpak audio managers from ordinary players.
     // Only pactl manages the route. Leave the recorder's permissions unchanged.
     if std::env::var_os("FLATPAK_ID").is_some() {
         command.env("PULSE_PROP", "media.category=Manager");
     }
-    let out = command
+    command
+}
+
+fn pulse(args: &[&str]) -> Result<String> {
+    let out = command("timeout")
         .args(["--kill-after=0.25s", "1.5s", "pactl"])
         .args(args)
         .output()
@@ -55,67 +67,295 @@ fn move_audio(from: &str, to: &str, warnings: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
-pub struct Route<'a> {
+// One temporary output for the process. Capture workers take this lock only
+// when joining or leaving. Hold it across setup and final restoration so a
+// new listener never saves a half-restored temporary sink as its default.
+static OUTPUT: Mutex<Option<Output>> = Mutex::new(None);
+
+struct Output {
     previous: String,
     name: String,
     module: String,
+    listeners: usize,
+    original: volume::Volume,
+    selection: Option<application::Selection>,
+}
+
+pub struct Route<'a> {
+    name: String,
     warnings: &'a mut Vec<String>,
 }
+
 impl<'a> Route<'a> {
-    pub fn new(warnings: &'a mut Vec<String>, high_precision: bool) -> Result<Self> {
+    pub fn new(warnings: &'a mut Vec<String>) -> Result<Self> {
+        let mut shared = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let output = match shared.as_mut() {
+            Some(output) => output,
+            None => shared.insert(Output::create(warnings)?),
+        };
+        output.listeners += 1;
+        Ok(Self {
+            name: output.name.clone(),
+            warnings,
+        })
+    }
+
+    pub fn monitor(&self) -> String {
+        format!("{}.monitor", self.sink())
+    }
+
+    pub fn sink(&self) -> &str {
+        &self.name
+    }
+}
+
+impl Drop for Route<'_> {
+    fn drop(&mut self) {
+        let mut shared = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(output) = shared.as_mut() {
+            output.listeners -= 1;
+            if output.listeners == 0 {
+                output.restore(self.warnings, true);
+                *shared = None;
+            }
+        }
+    }
+}
+
+impl Output {
+    fn create(warnings: &mut Vec<String>) -> Result<Self> {
+        let selection = application::SELECTED.lock().unwrap().clone();
         let previous = pulse(&["get-default-sink"])?;
+        let original = volume::Volume::read(&previous)?;
         let name = format!("{}_{}", crate::APP_ID, std::process::id());
         let sink_name = format!("sink_name={name}");
         let description = format!("sink_properties=device.description={}", crate::TITLE);
-        let mut args = vec![
+        // A 24-bit listener may join after a compressed stream has started.
+        // Keep the monitor at floating-point precision for its whole lifetime.
+        let module = pulse(&[
             "load-module",
             "module-null-sink",
             &sink_name,
             &description,
             "rate=48000",
             "channels=2",
-        ];
-        if high_precision {
-            args.push("format=float32le");
-        }
-        let module = pulse(&args)?;
-        let route = Self {
+            "format=float32le",
+        ])?;
+        let mut output = Self {
             previous,
             name,
             module,
-            warnings,
+            listeners: 0,
+            original,
+            selection: selection.map(application::Selection::new),
         };
-        pulse(&["set-sink-mute", &route.name, "0"])?;
-        pulse(&["set-sink-volume", &route.name, "100%"])?;
-        pulse(&["set-default-sink", &route.name])?;
-        move_audio(&route.previous, &route.name, route.warnings)?;
-        Ok(route)
-    }
-    pub fn monitor(&self) -> String {
-        format!("{}.monitor", self.sink())
-    }
-    pub fn sink(&self) -> &str {
-        &self.name
-    }
-}
-impl Drop for Route<'_> {
-    fn drop(&mut self) {
-        // Respect an output selected by the user during playback. Always try
-        // the remaining cleanup steps even if a device or a stream vanished.
-        let restore = pulse(&["get-default-sink"]).and_then(|current| {
-            if current == self.name {
-                pulse(&["set-default-sink", &self.previous])?;
-            }
-            Ok(())
-        });
-        if let Err(e) = restore {
-            self.warnings.push(e);
+        if let Err(error) = output.activate(warnings) {
+            output.restore(warnings, false);
+            return Err(error);
         }
-        if let Err(e) = move_audio(&self.name, &self.previous, self.warnings) {
-            self.warnings.push(e);
+        Ok(output)
+    }
+
+    fn activate(&mut self, warnings: &mut Vec<String>) -> Result<()> {
+        self.original.initialise(&self.name)?;
+        if let Some(selection) = &mut self.selection {
+            // Don't start an application stream if a sound server policy
+            // made the temporary output the default for all applications.
+            if pulse(&["get-default-sink"])? == self.name {
+                return Err("The audio server switched all apps to AnySpeaker.".into());
+            }
+            if !selection.follow(&self.name)? {
+                return Err("Play audio in the selected application or choose another audio source in Settings.".into());
+            }
+            return Ok(());
+        }
+        pulse(&["set-default-sink", &self.name])?;
+        move_audio(&self.previous, &self.name, warnings)
+    }
+
+    fn restore_default(
+        &self,
+        warnings: &mut Vec<String>,
+        carry_volume: bool,
+        mut run: impl FnMut(&[&str]) -> Result<String>,
+    ) -> Result<String> {
+        let current = run(&["get-default-sink"])?;
+        // Streams still on the temporary sink must follow the user's new output too.
+        if current != self.name {
+            return Ok(current);
+        }
+        if carry_volume && self.selection.is_none() {
+            if let Err(e) = self.original.restore(&self.name, &self.previous) {
+                warnings.push(e);
+            }
+        }
+        run(&["set-default-sink", &self.previous])?;
+        Ok(self.previous.clone())
+    }
+
+    fn restore(&self, warnings: &mut Vec<String>, carry_volume: bool) {
+        // Still try to move streams and unload the sink after a command failure.
+        let target = self
+            .restore_default(warnings, carry_volume, pulse)
+            .unwrap_or_else(|e| {
+                warnings.push(e);
+                self.previous.clone()
+            });
+        let moved = match &self.selection {
+            Some(selection) => selection.restore(&self.name, &self.previous, &target, warnings),
+            None => move_audio(&self.name, &target, warnings),
+        };
+        if let Err(e) = moved {
+            warnings.push(e);
         }
         if let Err(e) = pulse(&["unload-module", &self.module]) {
-            self.warnings.push(e);
+            warnings.push(e);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "run with bash tests/desktop.sh on its private PipeWire server"]
+    fn application_stream() {
+        use std::{fs::File, process::Child, thread};
+        let runtime = std::env::var("ANYSPEAKER_TEST_RUNTIME").unwrap();
+        assert_eq!(
+            std::env::var("PULSE_SERVER").unwrap(),
+            format!("unix:{runtime}/pulse/native")
+        );
+        const PC: &str = "isolated_test_output";
+        let default = || pulse(&["get-default-sink"]).unwrap();
+        assert_eq!(default(), PC);
+        let original = volume::Volume::read(PC).unwrap();
+
+        struct Player(Child);
+        impl Drop for Player {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        fn play(id: &str) -> Player {
+            Player(
+                Command::new("pacat")
+                    .args([
+                        "--playback",
+                        "--raw",
+                        "--client-name=Music",
+                        &format!("--property=application.id={id}"),
+                    ])
+                    .stdin(File::open("/dev/zero").unwrap())
+                    .spawn()
+                    .unwrap(),
+            )
+        }
+        fn until(mut ready: impl FnMut() -> bool) {
+            let start = Instant::now();
+            while !ready() {
+                assert!(
+                    start.elapsed() < Duration::from_secs(4),
+                    "Timed out waiting for the test audio graph"
+                );
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        let find = |id: &str| {
+            application::inputs()
+                .unwrap()
+                .into_iter()
+                .find(|i| i.app.id == id)
+        };
+        let target = play("org.test.Target");
+        let _other = play("org.test.Other");
+        until(|| find("org.test.Target").is_some() && find("org.test.Other").is_some());
+        let input = find("org.test.Target").unwrap();
+        let pc = input.sink;
+        *application::SELECTED.lock().unwrap() = Some(input.app);
+        let master = Master::default();
+        // A phone's first volume edit can arrive before the first worker
+        // has actually created the isolated output.
+        master.set_streaming(15);
+        let _watch = master.watch();
+        until(|| master.get() == original.percent());
+        assert_eq!(volume::Volume::read(PC).unwrap(), original);
+        let mut warnings = Vec::new();
+        let route = Route::new(&mut warnings).unwrap();
+        let sink = route.sink().to_owned();
+        let selected = find("org.test.Target").unwrap().sink;
+        assert_ne!(pc, selected);
+        assert_eq!(default(), PC);
+        assert_eq!(find("org.test.Other").unwrap().sink, pc);
+
+        pulse(&["set-sink-volume", &sink, "45%"]).unwrap();
+        until(|| master.get() == 45);
+        master.set(35);
+        until(|| volume::Volume::read(&sink).unwrap().percent() == 35);
+        assert_eq!(volume::Volume::read(PC).unwrap(), original);
+
+        drop(target);
+        until(|| find("org.test.Target").is_none());
+        let reopened = play("org.test.Target");
+        until(|| find("org.test.Target").is_some_and(|i| i.sink == selected));
+        let mut second_warnings = Vec::new();
+        let second = Route::new(&mut second_warnings).unwrap();
+        assert_eq!(second.sink(), sink);
+        drop(second);
+        assert_eq!(find("org.test.Target").unwrap().sink, selected);
+        drop(route);
+        assert!(
+            warnings.is_empty() && second_warnings.is_empty(),
+            "{warnings:?}, {second_warnings:?}"
+        );
+        assert_eq!(default(), PC);
+        assert_eq!(find("org.test.Target").unwrap().sink, pc);
+        assert_eq!(find("org.test.Other").unwrap().sink, pc);
+        assert_eq!(volume::Volume::read(PC).unwrap(), original);
+        assert!(!pulse(&["list", "short", "sinks"]).unwrap().contains(&sink));
+
+        // Never silently fall back to streaming all applications.
+        drop(reopened);
+        until(|| find("org.test.Target").is_none());
+        assert!(Route::new(&mut warnings).is_err());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(default(), PC);
+        assert_eq!(find("org.test.Other").unwrap().sink, pc);
+        assert!(!pulse(&["list", "short", "sinks"]).unwrap().contains(&sink));
+        *application::SELECTED.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn remaining_streams_follow_the_selected_default_on_stop() {
+        let output = Output {
+            previous: "speakers".into(),
+            name: "temporary".into(),
+            module: "123".into(),
+            listeners: 0,
+            original: volume::Volume::default(),
+            selection: None,
+        };
+        let mut warnings = Vec::new();
+        let target = output.restore_default(&mut warnings, true, |args| {
+            assert_eq!(args, ["get-default-sink"]);
+            Ok("headphones".into())
+        });
+        assert_eq!(target.unwrap(), "headphones");
+        assert!(warnings.is_empty());
+
+        let mut restored = false;
+        let target = output.restore_default(&mut warnings, false, |args| match args {
+            ["get-default-sink"] => Ok("temporary".into()),
+            ["set-default-sink", "speakers"] => {
+                restored = true;
+                Ok(String::new())
+            }
+            _ => panic!("unexpected command {args:?}"),
+        });
+        assert_eq!(target.unwrap(), "speakers");
+        assert!(restored);
+        assert!(warnings.is_empty());
     }
 }

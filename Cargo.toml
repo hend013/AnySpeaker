@@ -1,12 +1,8 @@
 [package]
 name = "anyspeaker"
-version = "1.15.0"
+version = "1.24.4"
 edition = "2021"
 license = "MIT"
-
-[features]
-default = ["ice-priority"]
-ice-priority = ["gst-webrtc/v1_22"]
 
 [dependencies]
 cairo-rs = { version = "0.18", features = ["png"] }
@@ -14,14 +10,24 @@ gio = "0.18"
 glib = { version = "0.18", features = ["v2_72"] }
 gst = { package = "gstreamer", version = "0.21" }
 gst-app = { package = "gstreamer-app", version = "0.21" }
-gst-sdp = { package = "gstreamer-sdp", version = "0.21" }
-gst-webrtc = { package = "gstreamer-webrtc", version = "0.21", features = ["v1_18"] }
 gtk = "0.18"
+if-addrs = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 libc = "0.2"
+qrcode = { version = "0.14", default-features = false }
 soup3 = "0.5"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+socket2 = "0.6"
+str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+gst-sdp = { package = "gstreamer-sdp", version = "0.21" }
+gst-webrtc = { package = "gstreamer-webrtc", version = "0.21", features = ["v1_18"] }
 
 [profile.release]
 strip = true

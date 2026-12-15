@@ -1,34 +1,64 @@
 #[cfg(not(target_os = "linux"))]
 compile_error!("AnySpeaker currently supports Linux only.");
 
+mod appearance;
+mod artwork;
 mod brand;
+#[cfg(test)]
+mod browser_tests;
 mod connection;
+mod controls;
+mod cover;
+mod firewall;
+mod firewalld;
 mod flow;
 mod indicator;
+mod lan_scope;
 mod maintenance;
 mod media;
+mod mixer;
 mod network;
+mod now;
+mod palette;
 mod player;
 mod protocol;
 mod release;
+mod remote;
 mod report;
 mod route;
+mod rtc;
+mod runtime;
 mod session;
 mod settings;
+mod shortcuts;
+mod theme;
 mod transport;
+mod ufw;
 mod ui;
 mod update;
+mod volume;
 
 use gtk::prelude::*;
 use protocol::{APP_ID, TITLE, WS_PROTOCOL};
 use session::{State, StopReason};
 use soup::prelude::{ServerExt, ServerExtManual};
-use std::{net::Ipv4Addr, process::Command, rc::Rc, time::Duration};
+use std::{
+    net::{IpAddr, Ipv4Addr},
+    rc::Rc,
+    time::Duration,
+};
 
 type Result<T> = std::result::Result<T, String>;
 
+const FLATPAK_ID: &str = "io.github.hend013.AnySpeaker";
+
+fn is_flatpak() -> bool {
+    std::env::var("FLATPAK_ID").as_deref() == Ok(FLATPAK_ID)
+}
+
+#[cfg(test)]
 fn run(cmd: &str, args: &[&str]) -> Result<String> {
-    let out = Command::new(cmd)
+    let out = std::process::Command::new(cmd)
         .args(args)
         .output()
         .map_err(|e| format!("{cmd}: {e}"))?;
@@ -38,18 +68,16 @@ fn run(cmd: &str, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-fn lan(lines: &str) -> Option<Ipv4Addr> {
-    lines
-        .lines()
-        .filter_map(|l| {
-            let mut cols = l.split_whitespace();
-            let name = cols.nth(1)?;
-            if !["en", "eth", "wl"].iter().any(|p| name.starts_with(p)) {
-                return None;
-            }
-            cols.nth(1)?.split('/').next()?.parse::<Ipv4Addr>().ok()
-        })
-        .find(Ipv4Addr::is_private)
+fn lan(interfaces: &[if_addrs::Interface]) -> Option<Ipv4Addr> {
+    interfaces.iter().find_map(|iface| {
+        let IpAddr::V4(ip) = iface.ip() else {
+            return None;
+        };
+        let ethernet_or_wifi = ["en", "eth", "wl"]
+            .iter()
+            .any(|p| iface.name.starts_with(p));
+        (ethernet_or_wifi && iface.is_oper_up() && !iface.is_p2p() && ip.is_private()).then_some(ip)
+    })
 }
 
 fn serve(
@@ -60,11 +88,33 @@ fn serve(
     native: gtk::CheckButton,
     priority: gtk::CheckButton,
 ) -> soup::Server {
+    serve_page(origin, local, path, state, native, priority, |accent| {
+        player::themed_page(&glib::host_name(), accent)
+    })
+}
+
+fn serve_page(
+    origin: &str,
+    local: std::net::SocketAddrV4,
+    path: &str,
+    state: State,
+    native: gtk::CheckButton,
+    priority: gtk::CheckButton,
+    page: impl Fn(palette::Rgb) -> String + 'static,
+) -> soup::Server {
     let server: soup::Server = glib::Object::new();
+    // The same icon also fills the phone's lock screen when a cover is missing.
+    server.add_handler(Some(player::ICON_PATH), |_, msg, route, _| {
+        if route != player::ICON_PATH {
+            msg.set_status(404, None);
+            return;
+        }
+        msg.set_status(200, None);
+        msg.set_response(Some("image/png"), soup::MemoryUse::Copy, player::ICON);
+    });
     let root = path.to_string();
     let decoder = format!("{path}opus.wasm");
     let license = format!("{path}opus-LICENSE.txt");
-    let page = player::page(&glib::host_name());
     let visits = state.clone();
     server.add_handler(Some(path), move |_, msg, route, _| {
         if route != root && route != decoder && route != license {
@@ -76,13 +126,16 @@ fn serve(
             headers.append("Referrer-Policy", "no-referrer")
         }
         msg.set_status(200, None);
+        let rendered;
         let (mime, data): (_, &[u8]) = if route == decoder {
             ("application/wasm", player::OPUS)
         } else if route == license {
             ("text/plain; charset=utf-8", player::OPUS_LICENSE)
         } else {
-            visits.borrow_mut().page_opened = true;
-            ("text/html; charset=utf-8", page.as_bytes())
+            let mut session = visits.borrow_mut();
+            session.page_opened = true;
+            rendered = page(session.accent());
+            ("text/html; charset=utf-8", rendered.as_bytes())
         };
         msg.set_response(Some(mime), soup::MemoryUse::Copy, data)
     });
@@ -115,7 +168,11 @@ fn serve(
         Some(&endpoint),
         Some(origin),
         &[WS_PROTOCOL],
-        move |_, _, route, ws| {
+        move |_, message, route, ws| {
+            let remote = message
+                .remote_address()
+                .and_downcast::<gio::InetSocketAddress>()
+                .and_then(|address| address.address().to_string().parse::<IpAddr>().ok());
             if route != expected
                 || ws.origin().as_deref() != Some(allowed.as_str())
                 || ws.protocol().as_deref() != Some(WS_PROTOCOL)
@@ -135,7 +192,15 @@ fn serve(
             let high_priority = media_priority.is_active();
             ws.connect_message(move |ws, _, bytes| {
                 if let (Some(st), Ok(text)) = (weak.upgrade(), std::str::from_utf8(bytes)) {
-                    session::handle(&st, ws, text, check.is_active(), high_priority, local)
+                    session::handle(
+                        &st,
+                        ws,
+                        text,
+                        check.is_active(),
+                        high_priority,
+                        local,
+                        remote,
+                    )
                 }
             });
             // Retain the upgraded connection until the browser sends its first message.
@@ -146,29 +211,102 @@ fn serve(
     server
 }
 
-fn start() -> Result<()> {
-    if let Some(dir) = std::env::args_os()
-        .nth(1)
-        .filter(|arg| arg == "--install-icons")
-        .and_then(|_| std::env::args_os().nth(2))
-    {
-        return brand::install(std::path::Path::new(&dir));
+// A second launcher click should leave the private link and audio route alone.
+// The session bus is optional, including for standalone ZIP launches.
+fn activate_running_window(token: Option<&str>) -> bool {
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        return false;
+    };
+    let call = |method: &str, args: glib::Variant| {
+        bus.call_sync(
+            Some(indicator::NAME),
+            indicator::PATH,
+            indicator::ITEM,
+            method,
+            Some(&args),
+            None,
+            gio::DBusCallFlags::NO_AUTO_START,
+            2000,
+            gio::Cancellable::NONE,
+        )
+    };
+    if let Some(token) = token {
+        // Older instances may only support Activate.
+        let _ = call("ProvideXdgActivationToken", (token,).to_variant());
     }
-    glib::set_prgname(Some(APP_ID));
+    call("Activate", (0i32, 0i32).to_variant()).is_ok()
+}
+
+// No session timer is needed until a page pairs or starts streaming. A
+// queued wake also handles quitting while the pairing screen is idle.
+fn monitor_session(state: &State) -> glib::JoinHandle<()> {
+    let (tx, mut updates) = tokio::sync::mpsc::channel(1);
+    let refresh = state.borrow_mut().wake.take();
+    state.borrow_mut().wake = Some(Rc::new(move || {
+        if let Some(refresh) = &refresh {
+            refresh();
+        }
+        let _ = tx.try_send(());
+    }));
+    let state = state.clone();
+    glib::MainContext::default().spawn_local(async move {
+        loop {
+            let interval = {
+                let session = state.borrow();
+                if !session.needs_poll() {
+                    None
+                } else if matches!(session.status(), "idle" | "warning") {
+                    Some(Duration::from_millis(250))
+                } else {
+                    Some(Duration::from_millis(50))
+                }
+            };
+            tokio::select! {
+                event = updates.recv() => if event.is_none() { break; },
+                _ = glib::timeout_future(interval.unwrap_or_default()), if interval.is_some() => {},
+            }
+            if session::poll(&state) == glib::ControlFlow::Break {
+                break;
+            }
+        }
+    })
+}
+
+fn start() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("--check-runtime") => return runtime::check(),
+        Some(option @ ("--install-shortcuts" | "--remove-shortcuts")) => {
+            let message =
+                shortcuts::change(update::Package::current(), option == "--remove-shortcuts")?;
+            println!("{message}");
+            return Ok(());
+        }
+        Some("--install-icons") => {
+            let dir = args.next().ok_or("Provide a folder for --install-icons.")?;
+            return brand::install(std::path::Path::new(&dir));
+        }
+        _ => {}
+    }
+    // GTK may consume the launcher's startup ID during initialization.
+    let token = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
+        .into_iter()
+        .find_map(|key| std::env::var(key).ok().filter(|s| !s.is_empty()));
+    if activate_running_window(token.as_deref()) {
+        return Ok(());
+    }
+    let desktop_id = indicator::desktop_id();
+    glib::set_prgname(Some(desktop_id));
     glib::set_application_name(TITLE);
     gtk::init().map_err(|e| e.to_string())?;
-    let ip = lan(&run(
-        "ip",
-        &["-o", "-4", "addr", "show", "up", "scope", "global"],
-    )?)
-    .ok_or("Connect to your local Wi-Fi or Ethernet first.")?;
-    let token =
-        std::fs::read_to_string("/proc/sys/kernel/random/uuid").map_err(|e| e.to_string())?;
-    let path = format!("/{}/", token.trim());
+    gtk::gdk::set_program_class(desktop_id);
+    let interfaces = if_addrs::get_if_addrs().map_err(|e| e.to_string())?;
+    let ip = lan(&interfaces).ok_or("Connect to your local Wi-Fi or Ethernet first.")?;
+    let path = format!("/{}/", uuid::Uuid::new_v4());
     let local = std::net::SocketAddrV4::new(ip, protocol::PORT);
-    let origin = format!("http://{local}");
-    let url = format!("{origin}{path}?v=3");
+    let (origin, url) = connection::pairing_link(local.into(), &path);
     let state = State::default();
+    let _volume = state.borrow().master.watch();
     let native = ui::direct_capture_option();
     let priority = ui::wifi_priority_option();
     let server = serve(
@@ -179,15 +317,6 @@ fn start() -> Result<()> {
         native.clone(),
         priority.clone(),
     );
-    let logo = brand::png(180)?;
-    server.add_handler(Some(player::ICON_PATH), move |_, msg, route, _| {
-        if route != player::ICON_PATH {
-            msg.set_status(404, None);
-            return;
-        }
-        msg.set_status(200, None);
-        msg.set_response(Some("image/png"), soup::MemoryUse::Copy, &logo);
-    });
     let addr = gio::InetSocketAddress::new(
         &gio::InetAddress::from_string(&ip.to_string()).unwrap(),
         local.port(),
@@ -195,13 +324,7 @@ fn start() -> Result<()> {
     server
         .listen(&addr, soup::ServerListenOptions::empty())
         .map_err(|e| format!("{e}. Close the other audio shortcut first."))?;
-    let qr = Command::new("qrencode")
-        .args(["-s", "4", "-o", "-", &url])
-        .output()
-        .map_err(|e| e.to_string())?;
-    let data = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(qr.stdout));
-    let pix = gtk::gdk_pixbuf::Pixbuf::from_stream(&data, None::<&gio::Cancellable>)
-        .map_err(|e| e.to_string())?;
+    let pix = ui::pairing_code(&url)?;
     let window = ui::build(&url, &pix, &native, &priority, state.clone())?;
     window.show_all();
     let _indicator = ui::indicator(&window).map_err(|e| eprintln!("Tray icon unavailable: {e}"));
@@ -209,9 +332,9 @@ fn start() -> Result<()> {
         let st = state.clone();
         glib::unix_signal_add_local_once(sig, move || session::request_quit(&st));
     }
-    let st = state.clone();
-    glib::timeout_add_local(Duration::from_millis(50), move || session::poll(&st));
+    let monitor = monitor_session(&state);
     gtk::main();
+    monitor.abort();
     ServerExt::disconnect(&server);
     let action = state.borrow_mut().after_quit.take();
     if let Some(warning) = state.borrow().warning.as_ref() {
@@ -224,21 +347,58 @@ fn start() -> Result<()> {
 }
 
 fn main() {
+    str0m::crypto::from_feature_flags().install_process_default();
     if let Err(e) = start() {
         eprintln!("{e}");
-        let _ = run(
-            "zenity",
-            &["--error", "--no-markup", "--title", TITLE, "--text", &e],
-        );
+        if gtk::is_initialized_main_thread() {
+            let dialog = gtk::MessageDialog::new(
+                None::<&gtk::Window>,
+                gtk::DialogFlags::MODAL,
+                gtk::MessageType::Error,
+                gtk::ButtonsType::Close,
+                &e,
+            );
+            dialog.set_title(TITLE);
+            dialog.run();
+            dialog.close();
+        }
         std::process::exit(1)
     }
 }
 
 #[test]
 fn lan_uses_a_private_ethernet_or_wifi_address() {
-    let addresses =
-        "1: lo inet 127.0.0.1/8\n2: tailscale0 inet 10.0.0.2/24\n3: eth0 inet 192.0.2.1/24";
-    assert_eq!(lan(addresses), None);
-    let wifi = format!("{addresses}\n4: wlan0 inet 192.168.1.10/24");
-    assert_eq!(lan(&wifi), Some(Ipv4Addr::new(192, 168, 1, 10)));
+    use if_addrs::{IfAddr, IfOperStatus, Ifv4Addr, Interface};
+    let iface = |name: &str, ip: &str| Interface {
+        name: name.into(),
+        index: None,
+        addr: IfAddr::V4(Ifv4Addr {
+            ip: ip.parse().unwrap(),
+            netmask: Ipv4Addr::new(255, 255, 255, 0),
+            prefixlen: 24,
+            broadcast: None,
+        }),
+        oper_status: IfOperStatus::Up,
+        is_p2p: false,
+    };
+    let mut addresses = vec![
+        iface("lo", "127.0.0.1"),
+        iface("tailscale0", "10.0.0.2"),
+        iface("eth0", "192.0.2.1"),
+        Interface {
+            oper_status: IfOperStatus::Down,
+            ..iface("enp2s0", "10.0.0.3")
+        },
+        Interface {
+            is_p2p: true,
+            ..iface("eth1", "10.0.0.4")
+        },
+    ];
+    assert_eq!(lan(&addresses), None);
+    addresses.push(iface("wlan0", "192.168.1.10"));
+    assert_eq!(lan(&addresses), Some(Ipv4Addr::new(192, 168, 1, 10)));
+    assert_eq!(
+        lan(&[iface("enp2s0", "172.16.0.2")]),
+        Some(Ipv4Addr::new(172, 16, 0, 2))
+    );
 }

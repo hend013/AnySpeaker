@@ -9,7 +9,7 @@
     <name>hend013</name>
   </developer>
   <description>
-    <p>Turn your phone or tablet into a speaker for your Linux computer. Connect both devices to the same local network over Wi-Fi or Ethernet, scan the QR code and tap Play in your browser.</p>
+    <p>Turn your phone or tablet into a speaker for your Linux computer. Connect both devices to the same local network over Wi-Fi or Ethernet, then scan the QR code. If your browser requires a tap to start sound, select Play.</p>
     <p>Pairing, audio, controls and optional diagnostics stay on your network. You can listen without internet access.</p>
     <p>Choose low-delay playback for videos or lossless stereo for music. Stop playback from either device when you’re done.</p>
   </description>

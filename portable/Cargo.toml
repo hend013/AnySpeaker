@@ -1,6 +1,6 @@
 [package]
 name = "anyspeaker"
-version = "1.15.0"
+version = "1.24.4"
 edition = "2021"
 license = "MIT"
 publish = false
@@ -12,11 +12,12 @@ flacenc = {version = "0.5.1", default-features = false}
 gethostname = "1"
 gio = "0.18"
 if-addrs = "0.15"
-image = {version = "0.25", default-features = false}
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 libc = "0.2"
 opus-rs = "0.1.42"
 qrcode = {version = "0.14", default-features = false}
 raw-window-handle = "0.6"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 semver = "1"
 serde = {version = "1", features = ["derive"]}
 serde_json = "1"

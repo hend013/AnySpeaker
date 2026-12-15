@@ -1,30 +1,48 @@
 #[cfg(not(target_os = "linux"))]
 compile_error!("AnySpeaker currently supports Linux only.");
 
+#[path = "../../src/appearance.rs"]
+mod appearance;
+#[path = "../../src/artwork.rs"]
+mod artwork;
 mod audio;
 mod capture;
 #[path = "../../src/connection.rs"]
 mod connection;
+#[path = "../../src/controls.rs"]
+mod controls;
+#[path = "../../src/cover.rs"]
+mod cover;
 #[path = "../../src/flow.rs"]
 mod flow;
 #[path = "../../src/indicator.rs"]
 mod indicator;
 #[path = "../../src/maintenance.rs"]
 mod maintenance;
+#[path = "../../src/mixer.rs"]
+mod mixer;
 mod network;
+#[path = "../../src/now.rs"]
+mod now;
+#[path = "../../src/palette.rs"]
+mod palette;
 #[path = "../../src/player/mod.rs"]
 mod player;
 #[path = "../../src/protocol.rs"]
 mod protocol;
 #[path = "../../src/release.rs"]
 mod release;
+#[path = "../../src/remote.rs"]
+mod remote;
 #[path = "../../src/report.rs"]
 mod report;
 #[path = "../../src/route.rs"]
 mod route;
+#[path = "../../src/rtc.rs"]
 mod rtc;
 mod server;
 mod settings;
+mod theme;
 #[path = "../../src/transport.rs"]
 mod transport;
 mod tray;
@@ -57,6 +75,7 @@ fn main() -> eframe::Result<()> {
         .build()
         .expect("Could not start network runtime");
     let control = server::Control::new();
+    let _volume = control.snapshot().master.watch();
     let link = server::lan().and_then(|ip| runtime.block_on(server::start(ip, control.clone())));
     let handle = control.clone();
     let result = {

@@ -1,6 +1,72 @@
 use super::*;
 use crate::protocol;
-use std::{thread, time::Instant};
+use gst_webrtc::{WebRTCICEGatheringState, WebRTCSDPType, WebRTCSessionDescription};
+use std::{
+    sync::{atomic::Ordering, mpsc, Arc},
+    thread,
+    time::{Duration, Instant},
+};
+
+// Use an independent GStreamer receiver to verify the Rust WebRTC sender.
+// A missing promise reply must not hold the audio route indefinitely.
+fn negotiate(
+    peer: &gst::Element,
+    action: &str,
+    description: Option<&WebRTCSessionDescription>,
+) -> Result<Option<gst::Structure>> {
+    let (tx, rx) = mpsc::channel();
+    let promise = gst::Promise::with_change_func(move |reply| {
+        let _ = tx.send(reply.map(|s| s.map(ToOwned::to_owned)));
+    });
+    if let Some(desc) = description {
+        peer.emit_by_name::<()>(action, &[desc, &promise]);
+    } else {
+        peer.emit_by_name::<()>(action, &[&None::<gst::Structure>, &promise]);
+    }
+    let reply = rx
+        .recv_timeout(Duration::from_secs(2))
+        .map_err(|_| {
+            promise.interrupt();
+            format!("WebRTC {action} timed out")
+        })?
+        .map_err(|e| format!("WebRTC {action}: {e:?}"))?;
+    if let Some(error) = reply
+        .as_ref()
+        .and_then(|s| s.get::<glib::Error>("error").ok())
+    {
+        return Err(format!("WebRTC {action}: {error}"));
+    }
+    Ok(reply)
+}
+
+fn local_description(peer: &gst::Element, kind: &str) -> Result<()> {
+    let reply = negotiate(peer, &format!("create-{kind}"), None)?;
+    let desc = reply
+        .and_then(|s| s.get::<WebRTCSessionDescription>(kind).ok())
+        .ok_or_else(|| format!("WebRTC {kind} failed"))?;
+    negotiate(peer, "set-local-description", Some(&desc))?;
+    Ok(())
+}
+
+fn gathered(peer: &gst::Element) -> Option<String> {
+    if peer.property::<WebRTCICEGatheringState>("ice-gathering-state")
+        != WebRTCICEGatheringState::Complete
+    {
+        return None;
+    }
+    peer.property::<Option<WebRTCSessionDescription>>("local-description")?
+        .sdp()
+        .as_text()
+        .ok()
+}
+
+fn remote_description(peer: &gst::Element, kind: WebRTCSDPType, text: &str) -> Result<()> {
+    let sdp = gst_sdp::SDPMessage::parse_buffer(text.as_bytes())
+        .map_err(|e| format!("WebRTC SDP: {e}"))?;
+    let desc = WebRTCSessionDescription::new(kind, sdp);
+    negotiate(peer, "set-remote-description", Some(&desc))?;
+    Ok(())
+}
 
 fn wait_for<T>(mut poll: impl FnMut() -> Option<T>) -> T {
     let start = Instant::now();
@@ -13,6 +79,61 @@ fn wait_for<T>(mut poll: impl FnMut() -> Option<T>) -> T {
             "WebRTC negotiation stalled"
         );
         thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn live_stream_volume_preserves_pcm_precision_and_mutes_immediately() {
+    // Feed one buffer at a time so pre-buffered samples can't mask a
+    // delayed volume change. Preserve low bits in both stereo channels.
+    for (mode, format, width) in [("pcm", "S16LE", 2), ("pcm24", "F32LE", 3)] {
+        let gain = Level::default();
+        let source = format!("appsrc name=input is-live=true format=time caps=audio/x-raw,format={format},layout=interleaved,rate=48000,channels=2");
+        let pipeline = Pipeline::with_volume(&source, mode, false, gain.clone()).unwrap();
+        let input = pipeline
+            .pipeline
+            .by_name("input")
+            .unwrap()
+            .downcast::<gst_app::AppSrc>()
+            .unwrap();
+        let stereo = if width == 2 {
+            [0x2032i32, -0x4038, 0x7fff, -0x8000, 1, -1]
+        } else {
+            [0x200032, -0x400038, 0x7fffff, -0x800000, 1, -1]
+        };
+        let signal = stereo
+            .iter()
+            .flat_map(|&x| {
+                if width == 2 {
+                    (x as i16).to_le_bytes().to_vec()
+                } else {
+                    (x as f32 / 8_388_608.).to_le_bytes().to_vec()
+                }
+            })
+            .collect::<Vec<_>>()
+            .repeat(160);
+        for personal in [0, 100, 50, 25, 0, 25, 37, 1, 100, 255] {
+            gain.set(personal);
+            input
+                .push_buffer(gst::Buffer::from_mut_slice(signal.clone()))
+                .unwrap();
+            let packet = pipeline.packet().unwrap().unwrap();
+            let expected = stereo
+                .iter()
+                .flat_map(|&x| {
+                    let level = (f64::from(x) * f64::from(personal.min(100)) / 100.).round() as i32;
+                    level.to_le_bytes().into_iter().take(width)
+                })
+                .collect::<Vec<_>>()
+                .repeat(160);
+            assert_eq!(packet.data.len(), expected.len());
+            assert!(
+                packet.data.as_slice() == expected,
+                "{mode} at {personal}%: {:?} vs {:?}",
+                &packet.data[..stereo.len() * width],
+                &expected[..stereo.len() * width]
+            );
+        }
     }
 }
 
@@ -54,21 +175,23 @@ fn opus_round_trip() {
 
 fn check_opus(mode: &str, bitrate: i32) {
     // Use a left-only tone so duplicated mono cannot pass as stereo.
-    let sender = Pipeline::new(
+    let gain = Level::default();
+    let engine = engine::Engine::default();
+    let format = engine::Format {
+        mode: mode.to_owned(),
+        eq: false,
+        native: false,
+        video: false,
+    };
+    let mut frames = engine.subscribe(
         "audiotestsrc is-live=true freq=440 samplesperbuffer=480 ! audio/x-raw,channels=1 ! audiopanorama panorama=-1",
-        mode, false,
+        &format, gain.get(),
     ).unwrap();
+    let volume = gain.clone();
     let monitor = Arc::new(crate::network::RtpMonitor::default());
     let priority = mode != "rtc";
     monitor.sharing(true);
-    assert_eq!(
-        sender
-            .pipeline
-            .by_name("encoder")
-            .unwrap()
-            .property::<i32>("bitrate"),
-        bitrate
-    );
+    assert_eq!(frames.bitrate(), bitrate);
     let pipeline = gst::parse_launch(concat!(
         "webrtcbin name=peer bundle-policy=max-bundle peer. ! queue ! rtpopusdepay ! opusdec ! ",
         "audioconvert ! audio/x-raw,format=S16LE,rate=48000 ! appsink name=decoded sync=false max-buffers=8 drop=true"
@@ -79,14 +202,50 @@ fn check_opus(mode: &str, bitrate: i32) {
     assert!(receiver_ice.emit_by_name::<bool>("add-local-ip-address", &[&"127.0.0.1"]));
     let receiver = Pipeline {
         bus: pipeline.bus().unwrap(),
-        endpoint: pipeline.by_name("decoded").unwrap(),
+        endpoint: pipeline.by_name("decoded").unwrap().downcast().unwrap(),
+        video: false,
         pipeline,
     };
     receiver.pipeline.set_state(gst::State::Playing).unwrap();
-    wait_for(|| sender.begin_offer().unwrap().then_some(()));
-    let offer = wait_for(|| sender.offer());
-    let ice = sender.endpoint.property::<glib::Object>("ice-agent");
-    let port = ice.property::<u32>("min-rtp-port");
+    let (send_offer, receive_offer) = mpsc::channel();
+    let (answer, answered) = tokio::sync::oneshot::channel::<String>();
+    let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+    let timing = monitor.clone();
+    let worker = thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async move {
+                let local: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
+                let (mut peer, offer) = crate::rtc::Peer::new(local, local.ip(), priority)
+                    .await
+                    .unwrap();
+                timing
+                    .high_priority
+                    .store(peer.prioritised(), Ordering::Relaxed);
+                send_offer.send(offer).unwrap();
+                let mut answered = answered;
+                let mut waiting = true;
+                loop {
+                    tokio::select! {
+                        _ = &mut stopped => break,
+                        result = peer.drive_once() => assert!(result.unwrap(), "WebRTC sender ended"),
+                        text = &mut answered, if waiting => {
+                            peer.answer(&text.unwrap()).unwrap();
+                            waiting = false;
+                        }
+                        data = frames.next() => {
+                            let (packet, _, _) = data.unwrap();
+                            peer.write(packet.opus(), packet.ready, &timing).unwrap();
+                            frames.update(&engine, &format, volume.get()).unwrap();
+                            frames.spectrum(false).unwrap();
+                        }
+                    }
+                }
+            });
+    });
+    let offer = receive_offer.recv_timeout(Duration::from_secs(5)).unwrap();
     let candidates: Vec<_> = offer
         .lines()
         .filter(|line| line.starts_with("a=candidate:"))
@@ -96,20 +255,18 @@ fn check_opus(mode: &str, bitrate: i32) {
         let fields: Vec<_> = candidate.split_whitespace().collect();
         assert_eq!(fields[2].to_lowercase(), "udp");
         assert_eq!(fields[4], "127.0.0.1");
-        assert_eq!(fields[5], port.to_string());
+        assert_ne!(fields[5], "0");
     }
     assert!(offer.to_ascii_lowercase().contains("opus/48000/2"));
     assert!(offer.contains("sprop-stereo=1"));
     remote_description(&peer, WebRTCSDPType::Offer, &offer).unwrap();
     local_description(&peer, "answer").unwrap();
-    sender.answer(&wait_for(|| gathered(&peer))).unwrap();
-    sender.monitor_rtp(monitor.clone(), priority);
+    let sdp = wait_for(|| gathered(&peer));
+    assert_eq!(monitor.take_report().unwrap().packets, 0);
+    answer.send(sdp).unwrap();
     let mut energy = [0u64; 2];
     for _ in 0..10 {
-        let pcm = wait_for(|| {
-            sender.check().unwrap();
-            receiver.packet().unwrap()
-        });
+        let pcm = wait_for(|| receiver.packet().unwrap());
         // 480 stereo sample frames per packet at 48 kHz is 10 ms.
         assert_eq!(pcm.data.len(), 480 * 2 * 2);
         for (i, bytes) in pcm.data.as_chunks::<2>().0.iter().enumerate() {
@@ -118,14 +275,29 @@ fn check_opus(mode: &str, bitrate: i32) {
     }
     let timing = monitor.take_report().unwrap();
     assert!(timing.packets >= 10);
-    assert_eq!(
-        timing.high_priority,
-        priority && cfg!(feature = "ice-priority")
-    );
+    assert_eq!(timing.high_priority, priority);
     assert!(
         energy[0] > 100 * energy[1],
         "{mode} channel energy {energy:?}"
     );
+    // Let any old packets and the Opus filter tail drain. Both transitions
+    // must reach the receiver on the same live, negotiated connection.
+    for percent in [0, 100] {
+        gain.set(percent);
+        wait_for(|| {
+            let pcm = receiver.packet().unwrap()?;
+            let peak = pcm
+                .data
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|bytes| i16::from_le_bytes(*bytes).unsigned_abs())
+                .max()?;
+            ((percent == 0 && peak < 32) || (percent == 100 && peak > 4000)).then_some(())
+        });
+    }
+    stop.send(()).unwrap();
+    worker.join().unwrap();
 }
 
 #[test]
@@ -138,10 +310,12 @@ fn packets() {
         ("pcm24", false),
         ("flac", false),
     ] {
-        let p = Pipeline::new(
+        let gain = Level::default();
+        let p = Pipeline::with_volume(
             "audiotestsrc is-live=true samplesperbuffer=480",
             mode,
             video,
+            gain.clone(),
         )
         .unwrap();
         let mut total = 0;
@@ -160,32 +334,18 @@ fn packets() {
                 }
             );
             assert!(b.data.iter().any(|&v| v != 0));
-            if video {
-                assert!(b.age_ms.is_some());
-            }
+            assert_eq!(b.age_ms.is_some(), video);
             total += b.data.len()
         }
         assert!(total > 0);
+        // Silence must keep flowing so the transport stays connected.
+        gain.set(0);
+        for _ in 0..8 {
+            let packet = p.packet().unwrap().unwrap();
+            protocol::sample_frames(mode, &packet.data).unwrap();
+        }
         println!("{mode}: {total} bytes");
     }
-}
-#[test]
-fn rtc() {
-    let p = Pipeline::new("audiotestsrc is-live=true", "rtc", false).unwrap();
-    let rtp = Arc::new(crate::network::RtpMonitor::default());
-    rtp.sharing(true);
-    p.monitor_rtp(rtp.clone(), false);
-    for _ in 0..100 {
-        if p.begin_offer().unwrap() {
-            // The live source keeps producing frames during negotiation.
-            // None should be queued to send before there's a receiver.
-            thread::sleep(Duration::from_millis(80));
-            assert_eq!(rtp.take_report().unwrap().packets, 0);
-            return;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    panic!("No offer")
 }
 #[test]
 fn spectrum() {

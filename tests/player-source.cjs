@@ -5,7 +5,10 @@ const read = name => fs.readFileSync(path.join(__dirname, '..', name));
 const player = name => read('src/player/' + name).toString('utf8');
 
 function page() {
-  return player('index.html').replace(/^\/\* ([a-z]+\.(?:js|css)) \*\/$/gm, (_, file) => player(file));
+  return player('index.html')
+    .replace('{{header_light}}', read('assets/anyspeaker-panel-light.png').toString('base64'))
+    .replace('{{header_dark}}', read('assets/anyspeaker-panel.png').toString('base64'))
+    .replace(/^\/\* ([a-z]+\.(?:js|css)) \*\/$/gm, (_, file) => player(file));
 }
 
 // The browser uses classic scripts with a shared scope. Expose the standalone

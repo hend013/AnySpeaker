@@ -4,31 +4,27 @@ For a bug report, include the Linux distribution, desktop environment, installat
 
 ## Project layout
 
-The [playback guide](GUIDE.md) covers user controls and diagnostics. The [protocol reference](PROTOCOL.md) describes packet formats, acknowledgements, codecs and audio routing.
+All Linux downloads use the GTK executable built from the root Cargo manifest. The [playback guide](GUIDE.md) covers user controls and diagnostics. The [protocol reference](PROTOCOL.md) describes packet formats, acknowledgements, codecs and audio routing.
 
 | Area | Where to start |
 | --- | --- |
-| Browser player | `src/player/index.html` and `style.css` define the page. `player.js` handles controls and the connection. `adaptive.js`, `playout.js` and `webrtc.js` handle playback. |
-| Shared Rust code | `src/player/mod.rs` embeds the player in both apps. `src/protocol.rs` defines commands, `src/flow.rs` handles packets and acknowledgements, and `src/report.rs` validates diagnostics. Both Linux builds use `src/route.rs` to restore audio. |
-| Desktop icons | Both Linux apps use `src/indicator.rs` and the GNOME extension in `packaging/linux/gnome/`. The portable app handles native tray events in `portable/src/tray.rs` and Wayland activation in `portable/src/wayland.rs`. |
-| Linux GTK | `src/main.rs` starts the UI and private server. `src/session.rs` manages the listener, `src/session/` handles capture and diagnostics, and `src/media.rs` drives GStreamer. |
-| Shared desktop features | `src/connection.rs` provides local pairing help, `src/transport.rs` collects TCP and WebRTC measurements, `src/release.rs` checks release metadata and `src/maintenance.rs` manages both installed Linux builds. |
-| Portable settings | `portable/src/settings.rs` drives desktop dialogs, `update.rs` checks downloads and `network.rs` handles socket priority and statistics. |
-| GTK settings | `src/settings.rs` builds the menu and wizard. `src/update.rs` checks GitHub and verifies the download. After audio restoration, the embedded `src/maintenance.sh` runs the installer or uninstaller. |
-| Portable desktop | `portable/src/server.rs` handles pairing and `server/session.rs` handles streaming. `capture.rs`, `audio.rs` and `rtc.rs` handle system audio, codecs and WebRTC. |
+| Browser player | `src/player/index.html` and `style.css` define the page. `pairing.js` manages the page connection. `player.js` and `remote.js` handle playback and controls. `adaptive.js`, `playout.js` and `webrtc.js` handle playback. |
+| Shared Rust code | `src/player/mod.rs` embeds the player. `src/protocol.rs` defines commands, `src/flow.rs` handles packets and acknowledgements, and `src/report.rs` validates diagnostics. |
+| Linux desktop | `src/main.rs` selects the LAN address and starts the private server. `src/ui.rs` renders the GTK window and QR code. `src/indicator.rs` handles the tray and `packaging/linux/gnome/` contains the GNOME extension. |
+| Streaming | `src/session.rs` manages pairing and playback sockets, `src/rtc.rs` shares one UDP port across WebRTC peers, `src/session/` handles capture and diagnostics, `src/media/engine.rs` shares capture and encoders, `src/media.rs` assembles GStreamer pipelines and `src/route.rs` switches and restores the audio output. |
+| Now playing | `src/remote.rs` reads MPRIS and validates seeks. `src/now.rs` manages one feed for all listeners. `src/cover.rs` and `src/artwork.rs` fetch and resize artwork. `src/player/now.js` displays it and `src/player/lockscreen.js` updates the browser’s Media Session. |
+| Settings and network | `src/settings.rs` builds the menu and dialogs, `src/connection.rs` provides pairing help and `src/transport.rs` collects TCP and WebRTC measurements. |
+| Updates | `src/release.rs` checks release metadata. `src/update.rs` selects and verifies the download. After audio restoration, `src/maintenance.rs` runs the embedded `src/maintenance.sh` for installed copies. |
 | Tests | Rust tests live beside their modules. `tests/` holds browser, audio, firewall and installer checks. |
-| Distribution | `packaging/` builds and verifies the archive, AppImage, Flatpak and source ZIP. `packaging/linux/` contains the desktop files, GNOME extension and firewall helper. `tools/` rebuilds the PNG icon and Opus decoder. |
+| Distribution | `packaging/` builds and verifies the Linux ZIP, compatibility tar.gz, AppImage, Flatpak and separate source ZIP. `src/runtime.rs` checks the packaged runtime. `tools/` rebuilds the PNG icon and Opus decoder. |
 
-Keep the two Cargo versions in sync. The GTK build uses `target/` and the portable build uses `portable/target/`. When adding files, check that the [source package](PACKAGING.md#build-from-source) includes them.
+The separate Rust project in `portable/` serves as a reference implementation and test suite. Keep both Cargo versions and lockfiles in sync. When adding files, check that the [source package](PACKAGING.md#build-from-source) includes them.
 
 ## Local checks
 
-Install stable Rust with Clippy and rustfmt, plus Node.js 22 or newer. The portable Linux build also needs pkg-config and the GLib development files for GIO (`libglib2.0-dev` on Debian and Ubuntu). From the repository root, run
+Install stable Rust with Clippy and rustfmt, plus Node.js 22 or newer. Start with the [GTK checks](#linux-gtk-checks) for the app shipped to users. Run the browser checks from the repository root.
 
 ```sh
-cargo fmt --manifest-path portable/Cargo.toml --check
-cargo clippy --manifest-path portable/Cargo.toml --locked --release --all-targets -- -D warnings
-cargo test --manifest-path portable/Cargo.toml --locked --release
 node tests/player.cjs
 node tests/playout.cjs
 ```
@@ -39,33 +35,73 @@ Run `bash tests/firewall.sh` to check the [firewall helper](FIREWALL.md#linux) w
 
 ## Linux GTK checks
 
-The GTK build uses GTK 3, Cairo, libsoup 3, PipeWire with pipewire-pulse, GStreamer 1.22 or later with app, SDP, WebRTC, Opus, FLAC (flacenc), ADPCM, spectrum, volume, equalizer-10bands, PipeWire, PulseAudio and libnice plugins, plus GLib 2.72 or later, pactl, GNU timeout, ip, qrencode and zenity. No Python runtime is used by the app.
+For a source build, install pkg-config and development files for GTK 3, Cairo, libsoup 3, GLib 2.72 or later and GStreamer 1.22 or later including the base and bad plugin libraries. For playback, provide PulseAudio or PipeWire with `pipewire-pulse`, `pactl`, GNU `timeout` and the GStreamer app, Opus, FLAC, ADPCM, spectrum, volume, equalizer, PipeWire and PulseAudio plugins. WebRTC uses str0m and Rust cryptography. The independent receiver in the Rust tests also needs GStreamer SDP, WebRTC, RTP, DTLS, SRTP and libnice.
 
-Run these commands from the project directory with Rust and Node installed. For GStreamer 1.18–1.21, add `--no-default-features` to the Cargo commands to build without WebRTC media priority. If your WebRTC backend cannot restrict the interface and UDP port, use Adaptive playback.
+The downloads include these client libraries, plugins and helpers, plus `tar` and `gzip` for installed updates. The app uses Rust for interface lookup and QR generation and GTK for error dialogs. Only the optional firewall helper needs `ip` during normal use.
+
+Run these commands from the project directory with Rust and Node installed.
 
 ```bash
 cargo fmt --check
 cargo build --locked --release
 cargo test --locked --release
 cargo clippy --locked --release --all-targets -- -D warnings
+target/release/anyspeaker --check-runtime
 bash tests/signal.sh
+bash tests/remote.sh
 ```
+
+The media control test uses a private session bus and two mock MPRIS players. It checks partial metadata, player selection across pauses, SetPosition, stale tracks and privacy when sharing is off. The desktop integration test also sends media commands over a real WebSocket and checks that both active listeners can control playback. Changing the master volume from a phone must preserve personal levels. Idle pages cannot change the PC volume or send media commands. It checks GTK sliders against the private audio server, including mute, balance, changes from either end and restoring the last level after Stop all. It verifies that named, idle devices keep their personal levels when they resume. To catch double attenuation, the portable test measures PCM peaks on both capture paths after a phone changes the master volume.
 
 To install the local GTK build, run `bash install.sh` from the repository root as your desktop user. It uses `target/release/anyspeaker` and does not start the app.
 
 Run `bash tests/install-linux.sh` to test updates and removal in a temporary home. To test the live release separately, run `cargo test --release --locked -- --ignored --exact update::tests::github_download`. This downloads, verifies and unpacks the latest Linux archive without installing it. Private releases require a signed-in GitHub CLI. In-app extraction uses `tar` with gzip support.
 
+On a system with GNOME Shell and `dbus-run-session`, use `bash tests/gnome.sh` to check the Dash, Quick Settings and top-bar button for each launcher ID. It runs a headless Wayland shell with a private home, settings and session bus. Test launchers and a mock tray service stand in for the audio app.
+
 The Rust tests include a pair of local WebRTC peers that negotiate ICE, send a left-only synthetic tone and verify 10 ms blocks and channel separation after decoding Opus at all three bitrate settings. This test uses the audiopanorama plugin. The browser simulations cover delayed delivery, missing capture time, clock interruptions, acknowledgements, RTT matching, WebRTC buffer adjustments, receiver reports, recovery from large backlogs, automatic fallback and cancellation. The signal tests use GStreamer, including capssetter, rawaudioparse and multifilesink, and the actual browser decoder. They check stereo separation and timing for the Opus decoder, compare FLAC against the original stereo samples and check that 24-bit low-order bits reach the Web Audio buffers at unity speed. These tests do not measure the latency or audibility of a physical speaker.
 
 Open [the offline Web Audio test](../tests/webaudio.html) in a desktop browser to check for missing or overlapping samples at buffer boundaries at 44.1 and 48 kHz. It plays no audible sound.
 
-Run `bash tests/desktop.sh --portable` with `pacat` and `pw-record` installed to check that a running stream moves to AnySpeaker and returns on Stop and disconnect. The test runs both with and without the Flatpak app ID. Test inside the packaged sandbox as well when changing Flatpak routing.
+Run `bash tests/desktop.sh` from a graphical desktop for integration tests. It requires dbus-run-session, PipeWire, pipewire-pulse and WirePlumber with the policy profile. The script creates a separate audio server and a loopback WebSocket on a temporary port. It exercises both capture paths with FLAC and a very quiet 24-bit test tone, a second listener, priority on and off, opt-in TCP measurements, suppressed graphics, delayed and partial acknowledgements, heartbeat expiry and routing cleanup. A simulated Plasma tray checks that the icon registers before pairing, presents the same window both idle and streaming, leaves the connection open on click and stays registered until exit. The desktop Stop button tests cover retry suppression and manual restart. Disconnect tests cover idle and streaming devices with matching names and addresses, expired tokens, uninterrupted playback for other listeners and restoration after the last stream closes. The test also sends a simulated browser report over a real WebSocket and checks consent, rate limiting and storage in a temporary state directory. The last case deliberately stalls a command, so a timeout warning for `isolated_test_output` is expected. Test inside the packaged sandbox as well when changing Flatpak routing.
 
-Run `bash tests/desktop.sh` from a graphical desktop to run the additional integration test. It requires dbus-run-session, PipeWire, pipewire-pulse and WirePlumber with the policy profile. The script creates a separate audio server and a loopback WebSocket on a temporary port. It exercises both capture paths with FLAC and a very quiet 24-bit test tone, a second listener, priority on and off, opt-in TCP measurements, suppressed graphics, delayed and partial acknowledgements, heartbeat expiry and routing cleanup. A simulated Plasma tray checks that the icon registers before pairing, presents the same window both idle and streaming, leaves the connection open on click and stays registered until exit. The desktop Stop button tests cover retry suppression and manual restart. The test also sends a simulated browser report over a real WebSocket and checks consent, rate limiting and storage in a temporary state directory. The last case deliberately stalls a command, so a timeout warning for `isolated_test_output` is expected.
+For a local connection test, launch the desktop app with `ANYSPEAKER_TRACE_WEBRTC=1`. Standard error records when the PC creates an offer, whether the answer includes a matching UDP candidate, when the first authenticated UDP packet arrives and when secure media connects. The trace omits addresses, credentials and audio. It is off by default.
+
+Set `ANYSPEAKER_CHROME` to a Chromium-based browser executable when running `bash tests/desktop.sh` for a real WebRTC test. A restricted browser profile checks that blocked autoplay leaves the PC output alone and the page paired. A separate profile allows autoplay and opens eight players on loopback without clicking Play. Each must receive audio. All eight pages check the same mock cover and track, follow a seek and song change and clear their details after the desktop disables sharing. The first page names itself and changes the master volume. The test checks the actual output level on an isolated `pipewire-pulse` server and verifies that all eight players follow changes from the browser, PC sound settings and desktop master slider. Adjusting the first device’s personal level must leave the other seven unchanged. They must keep receiving audio while the first changes presets, stops, rejoins and gets disconnected from the PC. The test also stalls one WebRTC handshake and checks that Adaptive starts with the same pairing and audio context. A separate case requires a tap on the incoming track and checks that playback continues on the original WebRTC connection.
+
+The desktop script runs a separate test for light, dark and accent changes on a private D-Bus session. Set `ANYSPEAKER_TEST_PREVIEWS` to an existing directory to save example windows with a dummy QR code. To check the current desktop’s portal values without changing any settings, run `cargo test --release --locked -- --ignored --exact appearance::tests::live_desktop_portal --nocapture`.
+
+### Stability and performance checks
+
+Run `node --expose-gc tests/soak.cjs` to simulate two hours per browser clock at 44.1 and 48 kHz. An optional final argument sets hours per clock, for example `node --expose-gc tests/soak.cjs 8`. The test exercises drift, sender timestamp rollover, queue limits and buffer reuse. Simulated time lets this run in CI.
+
+Run `bash tests/desktop.sh --bench` on the same isolated desktop setup with `gst-launch-1.0` available. A stereo tone feeds 1, 2, 4 and 8 loopback Adaptive Opus receivers on Video sync. Each stage runs for five seconds by default. Use new file paths for reports. For example, run the first measurement before a change and the second on the same machine after it.
+
+```bash
+reports=$(mktemp -d)
+export ANYSPEAKER_BENCH_SECONDS=15
+ANYSPEAKER_BENCH_REPORT="$reports/before.json" bash tests/desktop.sh --bench
+ANYSPEAKER_BENCH_BASELINE="$reports/before.json" \
+  ANYSPEAKER_BENCH_REPORT="$reports/after.json" bash tests/desktop.sh --bench
+```
+
+CPU is a percentage of one core for the test process, including the loopback clients. The sound server and tone generator run separately. Peak RSS is the largest resident memory reading sampled during each stage. Timing readings measure capture age and desktop dispatch delay, excluding speaker latency. The check requires zero skipped frames and at least 95 packets per second per listener. With a baseline it also checks CPU, memory and 95th-percentile timing regressions. Compare repeated runs under similar load.
+
+## Reference implementation checks
+
+For code shared with `portable/`, also run the reference tests. They need pkg-config and GLib development files for GIO (`libglib2.0-dev` on Debian and Ubuntu).
+
+```sh
+cargo fmt --manifest-path portable/Cargo.toml --check
+cargo clippy --manifest-path portable/Cargo.toml --locked --release --all-targets -- -D warnings
+cargo test --manifest-path portable/Cargo.toml --locked --release
+```
+
+With `pacat` and `pw-record` installed, run `bash tests/desktop.sh --portable` to exercise routing and restoration in the reference app with and without the Flatpak app ID.
 
 ## Artwork
 
-The [AnySpeaker wordmark](../assets/anyspeaker-wordmark.svg) uses Adwaita Sans Bold. The app renders the name as text for accessibility. To update the [square icon](../assets/anyspeaker.svg), edit its SVG and run `python3 tools/icons.py` before rebuilding and installing. Standard builds use the included PNG.
+The [AnySpeaker wordmark](../assets/anyspeaker-wordmark.svg) uses Adwaita Sans Bold. The app renders the name as text for accessibility. The desktop and phone headers place the [transparent logo](../assets/anyspeaker-panel.svg) to its left. The device outline follows the theme and the waveform stays orange. GNOME’s top bar and Quick Settings use the ivory version. The launcher and browser tab use the [square icon](../assets/anyspeaker.svg). After editing either SVG, run `python3 tools/icons.py` before rebuilding and installing. Standard builds use the included PNGs.
 
 ## Pull requests
 

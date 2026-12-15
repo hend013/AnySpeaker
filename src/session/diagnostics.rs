@@ -23,8 +23,6 @@ pub fn directory() -> PathBuf {
 
 #[derive(Default)]
 pub struct Log {
-    last: Option<Instant>,
-    busy: bool,
     pub saved: bool,
 }
 
@@ -40,15 +38,16 @@ struct Record {
     tcp: Option<crate::network::Report>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rtp: Option<crate::network::RtpReport>,
+    stages: crate::network::StageReport,
     report: Report,
 }
 
 pub fn handle(state: &State, ws: &Socket, body: &str) {
     let mut session = state.borrow_mut();
-    let super::Session { log, active, .. } = &mut *session;
-    let Some(a) = active
-        .as_mut()
-        .filter(|a| &a.ws == ws && a.sender.is_some())
+    let Some(a) = session
+        .active
+        .iter_mut()
+        .find(|a| &a.ws == ws && a.sender.is_some())
     else {
         return;
     };
@@ -57,6 +56,7 @@ pub fn handle(state: &State, ws: &Socket, body: &str) {
             if a.sharing.is_none() {
                 a.sharing = Some(Instant::now());
                 a.network.sharing(true);
+                a.stages.sharing(true);
                 if let Some(rtp) = &a.rtp {
                     rtp.sharing(true);
                 }
@@ -66,6 +66,7 @@ pub fn handle(state: &State, ws: &Socket, body: &str) {
         "off" => {
             a.sharing = None;
             a.network.sharing(false);
+            a.stages.sharing(false);
             if let Some(rtp) = &a.rtp {
                 rtp.sharing(false);
             }
@@ -78,9 +79,8 @@ pub fn handle(state: &State, ws: &Socket, body: &str) {
     let direct_pipewire = a.native;
     let speaker_eq = a.speaker_eq;
 
-    if log.busy
-        || log
-            .last
+    if a.report_busy
+        || a.last_report
             .is_some_and(|last| last.elapsed() < Duration::from_secs(1))
     {
         return;
@@ -88,8 +88,8 @@ pub fn handle(state: &State, ws: &Socket, body: &str) {
     let Some(report) = Report::parse(body, &codec) else {
         return;
     };
-    log.last = Some(Instant::now());
-    log.busy = true;
+    a.last_report = Some(Instant::now());
+    a.report_busy = true;
     let record = Record {
         timestamp_ms: SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -102,9 +102,10 @@ pub fn handle(state: &State, ws: &Socket, body: &str) {
         direct_pipewire,
         tcp: a.network.take_report(),
         rtp: a.rtp.as_ref().and_then(|m| m.take_report()),
+        stages: a.stages.take(),
         report,
     };
-    // Only one write may be outstanding. A slow disk must never hold up audio.
+    // Allow one outstanding write per listener, away from audio dispatch.
     let job = gio::spawn_blocking(move || {
         let mut line = serde_json::to_vec(&record)?;
         line.push(b'\n');
@@ -118,16 +119,20 @@ pub fn handle(state: &State, ws: &Socket, body: &str) {
             .unwrap_or_else(|_| Err(io::Error::other("Diagnostics worker stopped")));
         let Some(state) = weak.upgrade() else { return };
         let mut session = state.borrow_mut();
-        session.log.busy = false;
         if let Err(e) = &result {
             eprintln!("Could not save playback diagnostics: {e}");
         } else {
             session.log.saved = true;
+            session.changed();
         }
         let current = session
             .active
-            .as_ref()
-            .is_some_and(|a| a.ws == socket && a.sharing == Some(since) && a.sender.is_some());
+            .iter_mut()
+            .find(|a| a.ws == socket)
+            .is_some_and(|a| {
+                a.report_busy = false;
+                a.sharing == Some(since) && a.sender.is_some()
+            });
         drop(session);
         if current && socket.state() == WebsocketState::Open {
             socket.send_text(if result.is_ok() {

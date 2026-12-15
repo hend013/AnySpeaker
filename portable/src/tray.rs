@@ -2,7 +2,11 @@
 use eframe::egui::{self, ViewportCommand, ViewportId};
 use eframe::icon_data::IconDataExt;
 
-use crate::indicator::{Indicator, SIZE};
+use crate::{
+    appearance,
+    indicator::{Indicator, SIZE},
+    server::Control,
+};
 use gio::glib;
 use std::{sync::Arc, thread};
 use tokio::sync::oneshot;
@@ -33,7 +37,7 @@ pub struct Tray {
     worker: Option<thread::JoinHandle<()>>,
 }
 
-pub fn show(cc: &eframe::CreationContext<'_>, pixels: Vec<u8>) -> Option<Tray> {
+pub fn show(cc: &eframe::CreationContext<'_>, pixels: Vec<u8>, control: Control) -> Option<Tray> {
     let ctx = cc.egui_ctx.clone();
     let wayland = crate::wayland::Activation::new(cc).map(Arc::new);
     let (close, closed) = oneshot::channel();
@@ -46,6 +50,12 @@ pub fn show(cc: &eframe::CreationContext<'_>, pixels: Vec<u8>) -> Option<Tray> {
             let surface = wayland.as_ref().map(Arc::downgrade);
             let main_context = glib::MainContext::new();
             let run = || {
+                // Keep following system settings even without a tray host.
+                let repaint = ctx.clone();
+                let _appearance = appearance::watch(move |preferences| {
+                    control.set_appearance(preferences);
+                    repaint.request_repaint();
+                });
                 let _icon = Indicator::new(pixels, move |token| {
                     if let (Some(activation), Some(token)) =
                         (surface.as_ref().and_then(|s| s.upgrade()), token)
@@ -53,13 +63,12 @@ pub fn show(cc: &eframe::CreationContext<'_>, pixels: Vec<u8>) -> Option<Tray> {
                         activation.activate(token);
                     }
                     focus(&ctx);
-                })?;
+                })
+                .map_err(|e| eprintln!("Tray icon unavailable: {e}"))
+                .ok();
                 let _ = main_context.block_on(closed);
-                Ok::<_, glib::Error>(())
             };
-            if let Err(e) = main_context.with_thread_default(run).unwrap() {
-                eprintln!("Tray icon unavailable: {e}");
-            }
+            main_context.with_thread_default(run).unwrap();
         })
         .map_err(|e| eprintln!("Tray thread unavailable: {e}"))
         .ok()?;
@@ -129,7 +138,7 @@ mod tests {
         assert!(!registered());
         let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
         let icon = eframe::icon_data::from_png_bytes(crate::player::ICON).unwrap();
-        let tray = show(&cc, pixels(&icon)).unwrap();
+        let tray = show(&cc, pixels(&icon), Control::new()).unwrap();
         let start = Instant::now();
         while !registered() {
             assert!(start.elapsed() < Duration::from_secs(3));

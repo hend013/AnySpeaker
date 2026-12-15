@@ -101,6 +101,7 @@ impl Report {
             } => {
                 crate::protocol::adaptive(codec)
                     && match preset_ms {
+                        250 => codec == "pcm" && target_ms == 250 && flight_ms <= 2250,
                         48 => (48..=96).contains(&target_ms) && flight_ms <= 260,
                         65 | 125 | 190 => {
                             (preset_ms..=2000).contains(&target_ms) && flight_ms <= 2250
@@ -126,6 +127,10 @@ impl Report {
 }
 
 pub fn append(dir: &Path, line: &[u8]) -> io::Result<()> {
+    // Different listeners can submit at the same time. Rotate and append
+    // as one operation, on the background writers only.
+    static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mut builder = DirBuilder::new();
     builder.mode(0o700);
     builder.recursive(true).create(dir)?;

@@ -44,6 +44,31 @@ impl Flow {
         std::mem::take(&mut self.request_ack)
     }
 
+    fn resume_frames(&self) -> u32 {
+        if self.video {
+            48 * 96
+        } else {
+            RESUME_FRAMES
+        }
+    }
+
+    // A capture queue can overflow before packets reach the dispatcher.
+    // Advance the timeline without adding untransmitted audio to the ACK queue.
+    pub fn skip_packets(&mut self, packets: u32, frames_per_packet: u32) {
+        self.skip_audio(packets, packets.saturating_mul(frames_per_packet));
+    }
+
+    pub fn skip_audio(&mut self, packets: u32, frames: u32) {
+        if packets == 0 {
+            return;
+        }
+        if !self.congested() && self.frames > self.resume_frames() {
+            self.request_ack = true;
+        }
+        self.next = self.next.wrapping_add(packets);
+        self.skipped = self.skipped.saturating_add(frames);
+    }
+
     // Both servers use the same little-endian header. Video sync adds the
     // capture age in milliseconds, or a sentinel if the backend cannot measure it.
     pub fn write_packet(
@@ -73,27 +98,24 @@ impl Flow {
     }
 
     fn header(&mut self, pc_ms: u32, dispatch_ms: u32, count: u32) -> Option<[u32; 5]> {
-        let seq = self.next;
-        self.next = seq.wrapping_add(1);
         // Video sync ACKs roughly every 40 ms. Limit the amount of stale
         // audio that TCP can deliver after an interruption.
-        let (max_dispatch, max_frames, resume) = if self.video {
+        let (max_dispatch, max_frames) = if self.video {
             // One Video sync reserve can still be in transit when we
             // resume. Keep the hard cap to prevent replaying a long queue.
-            (80, 48 * 260, 48 * 96)
+            (80, 48 * 260)
         } else {
-            (2250, MAX_FRAMES, RESUME_FRAMES)
+            (2250, MAX_FRAMES)
         };
         if dispatch_ms > max_dispatch
             || self.frames + count > max_frames
-            || (self.congested() && self.frames > resume)
+            || (self.congested() && self.frames > self.resume_frames())
         {
-            if !self.congested() && self.frames > resume {
-                self.request_ack = true;
-            }
-            self.skipped = self.skipped.saturating_add(count);
+            self.skip_packets(1, count);
             return None;
         }
+        let seq = self.next;
+        self.next = seq.wrapping_add(1);
         self.frames += count;
         self.pending.push_back((seq, count));
         Some([
@@ -185,6 +207,30 @@ mod tests {
         flow.acknowledge(16); // 90 ms still pending, down from 260.
         assert_eq!(flow.header(280, 0, 480), Some([280, 0, 28, 100, 960]));
         assert!(!flow.under_pressure());
+    }
+
+    #[test]
+    fn capture_queue_overflow_preserves_ack_window_and_reports_the_gap_once() {
+        let mut flow = Flow::new(true);
+        for seq in 0..12 {
+            assert_eq!(flow.header(0, 0, 480).unwrap()[2], seq);
+        }
+        flow.skip_packets(0, 480);
+        assert!(!flow.take_ack_request());
+        flow.skip_packets(2, 480);
+        assert!(flow.header(0, 0, 480).is_none());
+        assert!(flow.take_ack_request());
+        flow.acknowledge(13); // A dropped block cannot acknowledge audio.
+        assert_eq!(flow.frames, 12 * 480);
+        flow.skip_packets(4, 480);
+        assert!(!flow.take_ack_request());
+        flow.acknowledge(2); // 90 ms pending, below the Video sync threshold.
+        assert_eq!(flow.header(0, 0, 480), Some([0, 0, 19, 100, 7 * 480]));
+        assert_eq!(flow.header(0, 0, 480), Some([0, 0, 20, 110, 0]));
+        flow.acknowledge(20);
+        flow.skip_packets(2, 505);
+        assert!(!flow.take_ack_request());
+        assert_eq!(flow.header(0, 0, 505), Some([0, 0, 23, 10, 1010]));
     }
 
     #[test]

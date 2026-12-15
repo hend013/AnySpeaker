@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the three verified Linux packages as a new GitHub Release from main
+        description: Publish the verified Linux packages as a new GitHub Release from main
         type: boolean
         default: false
 
@@ -50,30 +50,38 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libgtk-3-dev libsoup-3.0-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
-            flatpak ostree librsvg2-bin desktop-file-utils appstream
+            libglib2.0-bin glib-networking dconf-gsettings-backend gsettings-desktop-schemas \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-nice gstreamer1.0-pipewire gstreamer1.0-pulseaudio pulseaudio-utils \
+            libpipewire-0.3-modules libspa-0.2-modules pipewire-bin adwaita-icon-theme hicolor-icon-theme \
+            flatpak ostree librsvg2-bin librsvg2-common desktop-file-utils appstream unzip
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive --no-related flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
       - name: Test desktop and audio codecs
         run: |
+          cargo clippy --release --locked --all-targets -- -D warnings
+          cargo test --release --locked
+          bash tests/remote.sh
           cargo clippy --manifest-path portable/Cargo.toml --release --locked --all-targets -- -D warnings
           cargo test --manifest-path portable/Cargo.toml --release --locked
       - name: Test Linux installer and firewall helper
         run: |
           bash tests/install-linux.sh
           bash tests/firewall.sh
-      - name: Build the Linux archive, Flatpak and AppImage
+      - name: Build the runnable ZIP, compatibility tarball, Flatpak and AppImage
         run: |
-          python3 packaging/build.py linux
           desktop-file-validate packaging/linux/*.desktop
           appstreamcli validate --no-net packaging/linux/*.metainfo.xml
-          python3 packaging/build.py flatpak
-          python3 packaging/build.py appimage
-      - name: Check package contents and hashes
-        run: python3 packaging/verify.py
+          python3 packaging/build.py all
+      - name: Verify runtime parity, audio plugins, permissions, hashes and installation
+        run: |
+          python3 packaging/verify.py --all
+          bash tests/bundles.sh
       - uses: actions/upload-artifact@v7
         with:
           name: AnySpeaker-linux
           path: |
+            dist/AnySpeaker-*-linux-x64.zip*
             dist/AnySpeaker-*-linux-x64.tar.gz*
             dist/AnySpeaker-*-linux-x64.flatpak*
             dist/AnySpeaker-*-linux-x64.AppImage*
@@ -97,7 +105,7 @@ jobs:
         with:
           name: AnySpeaker-linux
           path: dist
-      - name: Verify all three Linux downloads and publish this commit
+      - name: Verify all Linux downloads and publish this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

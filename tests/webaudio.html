@@ -6,31 +6,32 @@
 <script>
 // Render the actual buffer sources offline. A steady signal exposes even
 // one missing or overlapping sample at a partial buffer boundary.
-async function check(n,hz){
+async function check(n,hz,profile){
  const o=new OfflineAudioContext(2,hz*2,hz);
  const ctx={state:'running',sampleRate:hz,currentTime:0,destination:o.destination,
   createBuffer:(...args)=>o.createBuffer(...args),createBufferSource:()=>o.createBufferSource()};
- const player=new Playout(ctx,48),samples=new Int16Array(n*2);
+ const player=new Playout(ctx,profile),samples=new Int16Array(n*2);
+ if(player.sync)player.observeClock(0,-2,2);
  for(let i=0;i<n;i++){samples[2*i]=8192;samples[2*i+1]=-16384;}
  for(let i=0;i<Math.floor(48000/n);i++){
    const t=i*n/48000;
    ctx.currentTime=t;
-   player.push(samples,Math.round(1000*t),0,t*1000,10);
+   player.push(samples,Math.round(1000*t),0,t*1000,profile===48?10:null);
  }
  const b=await o.startRendering();
  const l=b.getChannelData(0),r=b.getChannelData(1);
  let bad=0;
- for(let i=Math.floor(hz*.08);i<hz*.95;i++){
+ for(let i=Math.floor(hz*(profile/1000+.032));i<hz*.95;i++){
   if(l[i]!==.25||r[i]!==-.5)bad++;
  }
- return {n,hz,bad};
+ return {n,hz,profile,bad};
 }
 (async()=>{
  const result=document.querySelector('pre');
  const data=[];
- for(const n of [480,505,256]){
+ for(const [profile,n] of [[48,480],[48,505],[48,256],[125,1024],[125,1017],[190,480],[250,480]]){
   for(const hz of [48000,44100]){
-   data.push(await check(n,hz));
+   data.push(await check(n,hz,profile));
    result.textContent=JSON.stringify(data);
   }
  }

@@ -1,6 +1,6 @@
 // The audio thread is independent of the GUI and the websocket. The native
 // callback only queues samples and never waits on a slow phone.
-use crate::{protocol, Result};
+use crate::{mixer::Level, protocol, Result};
 use flacenc::{
     bitsink::ByteSink,
     component::{BitRepr, StreamInfo},
@@ -9,13 +9,24 @@ use flacenc::{
     source::{Fill, FrameBuf},
 };
 use opus_rs::{Application, OpusEncoder};
-use std::time::Instant;
+use std::{
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Arc, LazyLock,
+    },
+    time::{Duration, Instant},
+};
 use tokio::sync::mpsc;
 
 pub struct Packet {
     pub data: Vec<u8>,
+    pub bitrate: u32,
     pub frames: u32,
+    pub skipped_packets: u32,
+    pub skipped_frames: u32,
     pub captured: Instant,
+    pub ready: Instant,
+    pub interval: Duration,
     pub spectrum: Option<[u8; 40]>,
 }
 
@@ -191,30 +202,48 @@ impl Band {
 
 // Goertzel filters. Keep both channels so anti-phase audio remains visible.
 fn spectrum(input: &[f32]) -> [u8; 40] {
-    std::array::from_fn(|i| {
-        let frequency = 50. * 320f32.powf(i as f32 / 39.);
-        let factor = 2. * (std::f32::consts::TAU * frequency / 48000.).cos();
-        let mut power = 0f32;
-        for c in 0..2 {
-            let (mut prev, mut older) = (0., 0.);
-            for &x in input[c..].iter().step_by(2) {
-                (prev, older) = (x + factor * prev - older, prev);
+    static FACTORS: LazyLock<[f32; 40]> = LazyLock::new(|| {
+        std::array::from_fn(|i| {
+            let frequency = 50. * 320f32.powf(i as f32 / 39.);
+            2. * (std::f32::consts::TAU * frequency / 48000.).cos()
+        })
+    });
+    let factors = &*FACTORS;
+    let mut power = [0f32; 40];
+    for c in 0..2 {
+        let mut prev = [0.; 40];
+        let mut older = [0.; 40];
+        for &x in input[c..].iter().step_by(2) {
+            // Process independent bands together so the compiler can vectorize
+            // the recurrence without changing sample order in any one band.
+            for i in 0..40 {
+                let next = x + factors[i] * prev[i] - older[i];
+                older[i] = prev[i];
+                prev[i] = next;
             }
-            power += prev * prev + older * older - factor * prev * older;
         }
-        let db = 10.
-            * (power / (input.len() as f32 / 4.).powi(2))
-                .max(1e-8)
-                .log10();
+        for i in 0..40 {
+            power[i] += prev[i] * prev[i] + older[i] * older[i] - factors[i] * prev[i] * older[i];
+        }
+    }
+    let scale = (input.len() as f32 / 4.).powi(2);
+    power.map(|value| {
+        let db = 10. * (value / scale).max(1e-8).log10();
         ((db + 80.) * 90. / 80.).clamp(0., 90.) as u8
     })
 }
 
 pub struct Pipeline {
     codec: Codec,
+    gain: Level,
+    requested_rate: Option<Arc<AtomicU32>>,
     eq: Vec<Band>,
     samples: Vec<f32>,
     visual_clock: usize,
+    last_capture: Option<Instant>,
+    interval: Duration,
+    skipped_packets: u32,
+    skipped_frames: u32,
     tx: mpsc::Sender<Packet>,
     previous: Option<[f32; 2]>,
     phase: u64,
@@ -238,17 +267,55 @@ impl Pipeline {
         };
         Ok(Self {
             codec: Codec::new(mode, video)?,
+            gain: Level::default(),
+            requested_rate: None,
             eq,
             tx,
             samples: Vec::with_capacity(2048),
             visual_clock: 0,
+            last_capture: None,
+            interval: Duration::ZERO,
+            skipped_packets: 0,
+            skipped_frames: 0,
             previous: None,
             phase: 0,
         })
     }
 
+    pub fn with_volume(mut self, gain: Level) -> Self {
+        self.gain = gain;
+        self
+    }
+
+    pub fn with_rate(mut self, rate: Arc<AtomicU32>) -> Self {
+        if self.codec.mode == "rtc256" {
+            self.requested_rate = Some(rate);
+        }
+        self
+    }
+
+    pub fn missed(&mut self, blocks: u64) {
+        // Input arrives in 480-frame blocks, individual codecs have different frame sizes.
+        let frames = blocks
+            .saturating_mul(480)
+            .saturating_add(self.samples.len() as u64 / 2);
+        self.skipped_frames = self
+            .skipped_frames
+            .saturating_add(frames.min(u32::MAX as u64) as u32);
+        self.skipped_packets = self.skipped_packets.saturating_add(
+            frames
+                .div_ceil(self.codec.frames as u64)
+                .min(u32::MAX as u64) as u32,
+        );
+        self.samples.clear();
+        self.last_capture = None;
+    }
+
     // Maintain fractional phase across callback boundaries, including 44.1 kHz.
     pub fn push(&mut self, input: &[f32], channels: usize, rate: u32, now: Instant) -> Result<()> {
+        if let Some(previous) = self.last_capture.replace(now) {
+            self.interval = self.interval.max(now.saturating_duration_since(previous));
+        }
         for frame in input.chunks_exact(channels) {
             let pair = [frame[0], frame[1.min(channels - 1)]];
             if rate == 48000 {
@@ -286,24 +353,53 @@ impl Pipeline {
         }
         if self.samples.len() == self.codec.frames * 2 {
             self.visual_clock += self.codec.frames;
-            let spectrum = (self.visual_clock >= 2400).then(|| {
+            let visual = self.visual_clock >= 2400;
+            if visual {
                 self.visual_clock -= 2400;
-                spectrum(&self.samples)
-            });
-            let data = self.codec.encode(&self.samples)?;
-            self.samples.clear();
-            let packet = Packet {
-                captured: now,
-                frames: self.codec.frames as u32,
-                data,
-                spectrum,
-            };
-            match self.tx.try_send(packet) {
-                Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {}
+            }
+            // A full queue already drops this block. Skip spectrum analysis,
+            // encoding and allocation, but keep the EQ and resampler running.
+            let permit = match self.tx.try_reserve() {
+                Ok(permit) => permit,
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    self.skipped_packets = self.skipped_packets.saturating_add(1);
+                    self.skipped_frames =
+                        self.skipped_frames.saturating_add(self.codec.frames as u32);
+                    self.samples.clear();
+                    return Ok(());
+                }
                 Err(mpsc::error::TrySendError::Closed(_)) => {
                     return Err("Listener disconnected".into())
                 }
+            };
+            // Capture already includes the PC level. Apply only the personal
+            // level and preserve every bit of full-volume PCM.
+            let percent = self.gain.get();
+            if percent < 100 {
+                let gain = f32::from(percent) / 100.;
+                for sample in &mut self.samples {
+                    *sample *= gain;
+                }
             }
+            let spectrum = visual.then(|| spectrum(&self.samples));
+            let mut bitrate = 0;
+            if let Some(rate) = &self.requested_rate {
+                bitrate = rate.load(Ordering::Relaxed);
+                self.codec.opus.as_mut().unwrap().bitrate_bps = bitrate as i32;
+            }
+            let data = self.codec.encode(&self.samples)?;
+            self.samples.clear();
+            permit.send(Packet {
+                captured: now,
+                ready: Instant::now(),
+                interval: std::mem::take(&mut self.interval),
+                bitrate,
+                frames: self.codec.frames as u32,
+                skipped_packets: std::mem::take(&mut self.skipped_packets),
+                skipped_frames: std::mem::take(&mut self.skipped_frames),
+                data,
+                spectrum,
+            });
         }
         Ok(())
     }
@@ -316,6 +412,110 @@ mod tests {
         io::Write,
         process::{Command, Stdio},
     };
+
+    #[test]
+    fn bitrate_switches_at_frame_boundaries_and_keeps_the_same_encoder() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let requested = Arc::new(AtomicU32::new(256000));
+        let mut pipeline = Pipeline::new("rtc256", false, false, tx)
+            .unwrap()
+            .with_rate(requested.clone());
+        let tone = std::array::from_fn::<_, 960, _>(|i| (i as f32 * 0.13).sin() * 0.5);
+        for rate in [256000, 128000, 256000] {
+            requested.store(rate, Ordering::Relaxed);
+            pipeline.push(&tone, 2, 48000, Instant::now()).unwrap();
+            let packet = rx.try_recv().unwrap();
+            assert_eq!(
+                pipeline.codec.opus.as_ref().unwrap().bitrate_bps,
+                rate as i32
+            );
+            assert_eq!(packet.bitrate, rate);
+            assert!(!packet.data.is_empty());
+        }
+        assert_eq!(pipeline.codec.number, 3);
+    }
+
+    #[test]
+    fn recorder_lag_accounts_for_partial_codec_blocks() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut p = Pipeline::new("ima", false, false, tx).unwrap();
+        p.push(&[0.5; 960], 2, 48000, Instant::now()).unwrap();
+        p.missed(2);
+        p.push(&[0.0; 2034], 2, 48000, Instant::now()).unwrap();
+        let packet = rx.try_recv().unwrap();
+        assert_eq!(packet.skipped_packets, 2);
+        assert_eq!(packet.skipped_frames, 1440);
+    }
+
+    #[test]
+    fn full_queue_skips_encoding_and_reports_dropped_blocks_on_recovery() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut pipeline = Pipeline::new("pcm", false, false, tx).unwrap();
+        let now = Instant::now();
+        pipeline.push(&[0.; 960 * 4], 2, 48000, now).unwrap();
+        assert_eq!(pipeline.codec.number, 1);
+        assert_eq!(rx.try_recv().unwrap().skipped_packets, 0);
+
+        pipeline.push(&[0.25; 960], 2, 48000, now).unwrap();
+        let resumed = rx.try_recv().unwrap();
+        assert_eq!(resumed.skipped_packets, 3);
+        assert_eq!(resumed.data, [0, 32].repeat(960));
+        assert!(resumed.spectrum.is_some());
+        pipeline.push(&[0.; 960], 2, 48000, now).unwrap();
+        assert_eq!(rx.try_recv().unwrap().skipped_packets, 0);
+        drop(rx);
+        assert!(pipeline.push(&[0.; 960], 2, 48000, now).is_err());
+        assert_eq!(pipeline.codec.number, 3);
+    }
+
+    #[test]
+    fn spectrum_keeps_anti_phase_stereo_and_finds_the_tone() {
+        assert_eq!(spectrum(&[0.; 960]), [0; 40]);
+        let hz = 50. * 320f32.powf(24. / 39.);
+        for frames in [480, 505, 1017, 1024] {
+            let mut tone: Vec<_> = (0..frames)
+                .flat_map(|i| {
+                    let x = (std::f32::consts::TAU * hz * i as f32 / 48_000.).sin() * 0.5;
+                    [x, -x]
+                })
+                .collect();
+            let levels = spectrum(&tone);
+            assert!(levels[24] >= 85);
+            assert_eq!(levels.iter().max(), Some(&levels[24]));
+            for [left, right] in tone.as_chunks_mut::<2>().0 {
+                *right = *left;
+            }
+            assert_eq!(levels, spectrum(&tone));
+        }
+    }
+
+    #[test]
+    fn live_stream_volume_changes_both_channels_in_place() {
+        for (mode, width, scale) in [("pcm", 2, 32_768), ("pcm24", 3, 8_388_608)] {
+            let (tx, mut rx) = mpsc::channel(1);
+            let gain = Level::default();
+            let mut p = Pipeline::new(mode, false, false, tx)
+                .unwrap()
+                .with_volume(gain.clone());
+            let stereo = [scale / 4 + 50, -scale / 2 - 56, scale - 1, -scale, 1, -1];
+            let signal = stereo.map(|x| x as f32 / scale as f32).repeat(160);
+            for personal in [0, 100, 50, 25, 0, 25, 37, 1, 100, 255] {
+                gain.set(personal);
+                p.push(&signal, 2, 48_000, Instant::now()).unwrap();
+                let packet = rx.try_recv().unwrap();
+                let expected = stereo
+                    .iter()
+                    .flat_map(|&x| {
+                        let value =
+                            (f64::from(x) * f64::from(personal.min(100)) / 100.).round() as i32;
+                        value.to_le_bytes().into_iter().take(width)
+                    })
+                    .collect::<Vec<_>>()
+                    .repeat(160);
+                assert!(packet.data == expected, "{mode} at {personal}%");
+            }
+        }
+    }
 
     #[test]
     fn resampling_keeps_phase_and_stereo() {

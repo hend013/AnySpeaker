@@ -1,4 +1,4 @@
-"""Publish the three verified Linux packages and their checksums."""
+"""Publish the verified Linux packages and their checksums."""
 import hashlib
 import os
 from pathlib import Path

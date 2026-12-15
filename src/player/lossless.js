@@ -19,6 +19,13 @@ class FlacDecoder {
     this.b=new Int32Array(1024);
     this.out=new Int16Array(2048);
     this.coeffs=new Int32Array(32);
+    // Precompute the eight CRC-16 bit steps for each possible input byte.
+    this.crc=new Uint16Array(256);
+    for(let i=0;i<256;i++){
+      let c=i<<8;
+      for(let j=0;j<8;j++)c=(c<<1)^(c&0x8000?0x8005:0);
+      this.crc[i]=c;
+    }
   }
 
   bits(n){
@@ -57,8 +64,9 @@ class FlacDecoder {
         const raw=this.bits(5);
         while(i<end)samples[i++]=this.signed(raw);
       }else{
+        const scale=2**k;
         while(i<end){
-          const folded=this.unary()*2**k+this.bits(k);
+          const folded=this.unary()*scale+this.bits(k);
           if(folded>0xffffffff)throw Error('Invalid Rice value');
           samples[i++]=(folded>>>1)^-(folded&1);
         }
@@ -113,10 +121,7 @@ class FlacDecoder {
     const channels=data[3]>>4;
     if(![1,8,9,10].includes(channels))throw Error('Invalid FLAC channels');
     let crc=0;
-    for(let i=0;i<data.length;i++){
-      crc^=data[i]<<8;
-      for(let j=0;j<8;j++)crc=((crc<<1)^(crc&0x8000?0x8005:0))&0xffff;
-    }
+    for(let i=0;i<data.length;i++)crc=((crc<<8)^this.crc[(crc>>>8)^data[i]])&0xffff;
     if(crc)throw Error('FLAC checksum failed');
     // Skip the UTF-8 coded frame number and header checksum.
     const lead=Math.clz32((~data[4]&255)<<24);

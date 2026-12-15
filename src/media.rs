@@ -1,32 +1,23 @@
-use crate::Result;
+use crate::{mixer::Level, protocol::opus_bitrate, Result};
 use gst::prelude::*;
-use gst_webrtc::{
-    WebRTCICEGatheringState, WebRTCRTPTransceiver, WebRTCRTPTransceiverDirection, WebRTCSDPType,
-    WebRTCSessionDescription,
-};
-use std::{
-    sync::{atomic::Ordering, mpsc, Arc},
-    time::Duration,
-};
+use std::sync::LazyLock;
 
-use crate::protocol::opus_bitrate;
+pub mod engine;
 
 impl crate::route::Route<'_> {
-    pub fn capture(&self, native: bool, low_latency: bool) -> String {
+    pub fn capture(&self, native: bool) -> String {
         if native {
             format!(
                 "pipewiresrc target-object={} stream-properties=props,stream.capture.sink=true",
                 self.sink()
             )
         } else {
-            // Request ~256 frames per read in Video sync and WebRTC. Only this capture stream
-            // is affected, and the sound server chooses the actual period.
-            let (latency, buffer) = if low_latency {
-                (5334, 42672)
-            } else {
-                (10000, 120000)
-            };
-            format!("pulsesrc latency-time={latency} buffer-time={buffer} mute=false volume=1.0 device={}", self.monitor())
+            // One low-latency monitor serves every preset. Request ~256
+            // frames per read without changing the sound server's settings.
+            format!(
+                "pulsesrc latency-time=5334 buffer-time=42672 mute=false volume=1.0 device={}",
+                self.monitor()
+            )
         }
     }
 }
@@ -40,17 +31,44 @@ pub fn speaker_eq(source: &str) -> String {
     )
 }
 
-// Keep the GStreamer buffer mapped until the GTK thread assembles the
-// WebSocket message. This avoids an allocation and copy per audio packet.
+#[cfg(test)]
 pub struct Packet {
     pub data: gst::MappedBuffer<gst::buffer::Readable>,
     pub age_ms: Option<u32>,
 }
 
+// The sink monitor already includes PC volume and mute. Apply only the
+// listener's level here. Even a full-scale 24-bit sample × 100 fits in i32.
+fn scale_pcm(data: &mut [u8], pcm24: bool, percent: u8) {
+    if percent == 0 {
+        data.fill(0);
+        return;
+    }
+    let scale = |sample: i32| {
+        let product = sample * i32::from(percent);
+        (product + product.signum() * 50) / 100
+    };
+    if pcm24 {
+        for sample in data.as_chunks_mut::<3>().0 {
+            let [low, mid, high] = *sample;
+            // Put the sign bit in bit 31 before the arithmetic shift.
+            let value = i32::from_le_bytes([0, low, mid, high]) >> 8;
+            sample.copy_from_slice(&scale(value).to_le_bytes()[..3]);
+        }
+    } else {
+        for sample in data.as_chunks_mut::<2>().0 {
+            let value = i32::from(i16::from_le_bytes(*sample));
+            *sample = (scale(value) as i16).to_le_bytes();
+        }
+    }
+}
+
 pub struct Pipeline {
     pipeline: gst::Pipeline,
-    endpoint: gst::Element,
+    endpoint: gst_app::AppSink,
     bus: gst::Bus,
+    #[cfg(test)]
+    video: bool,
 }
 impl Drop for Pipeline {
     fn drop(&mut self) {
@@ -60,90 +78,23 @@ impl Drop for Pipeline {
     }
 }
 
-// A missing promise reply must not hold the audio route indefinitely.
-fn negotiate(
-    peer: &gst::Element,
-    action: &str,
-    description: Option<&WebRTCSessionDescription>,
-) -> Result<Option<gst::Structure>> {
-    let (tx, rx) = mpsc::channel();
-    let promise = gst::Promise::with_change_func(move |reply| {
-        let _ = tx.send(reply.map(|s| s.map(ToOwned::to_owned)));
-    });
-    if let Some(desc) = description {
-        peer.emit_by_name::<()>(action, &[desc, &promise]);
-    } else {
-        peer.emit_by_name::<()>(action, &[&None::<gst::Structure>, &promise]);
-    }
-    let reply = rx
-        .recv_timeout(Duration::from_secs(2))
-        .map_err(|_| {
-            promise.interrupt();
-            format!("WebRTC {action} timed out")
-        })?
-        .map_err(|e| format!("WebRTC {action}: {e:?}"))?;
-    if let Some(error) = reply
-        .as_ref()
-        .and_then(|s| s.get::<glib::Error>("error").ok())
-    {
-        return Err(format!("WebRTC {action}: {error}"));
-    }
-    Ok(reply)
-}
-
-fn local_description(peer: &gst::Element, kind: &str) -> Result<()> {
-    let reply = negotiate(peer, &format!("create-{kind}"), None)?;
-    let desc = reply
-        .and_then(|s| s.get::<WebRTCSessionDescription>(kind).ok())
-        .ok_or_else(|| format!("WebRTC {kind} failed"))?;
-    negotiate(peer, "set-local-description", Some(&desc))?;
-    Ok(())
-}
-
-fn gathered(peer: &gst::Element) -> Option<String> {
-    if peer.property::<WebRTCICEGatheringState>("ice-gathering-state")
-        != WebRTCICEGatheringState::Complete
-    {
-        return None;
-    }
-    peer.property::<Option<WebRTCSessionDescription>>("local-description")?
-        .sdp()
-        .as_text()
-        .ok()
-}
-
-fn remote_description(peer: &gst::Element, kind: WebRTCSDPType, text: &str) -> Result<()> {
-    let sdp = gst_sdp::SDPMessage::parse_buffer(text.as_bytes())
-        .map_err(|e| format!("WebRTC SDP: {e}"))?;
-    let desc = WebRTCSessionDescription::new(kind, sdp);
-    negotiate(peer, "set-remote-description", Some(&desc))?;
-    Ok(())
-}
-
 impl Pipeline {
     #[cfg(test)]
     pub fn new(source: &str, mode: &str, video: bool) -> Result<Self> {
-        // Concurrent tests each get their own loopback port.
-        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        let std::net::SocketAddr::V4(local) = socket.local_addr().unwrap() else {
-            unreachable!()
-        };
-        drop(socket);
-        Self::on_lan(source, mode, video, local)
+        Self::with_volume(source, mode, video, Level::default())
     }
 
-    pub fn on_lan(
-        source: &str,
-        mode: &str,
-        video: bool,
-        local: std::net::SocketAddrV4,
-    ) -> Result<Self> {
+    #[cfg(test)]
+    pub fn with_volume(source: &str, mode: &str, video: bool, gain: Level) -> Result<Self> {
+        Self::create(source, mode, video, gain, false)
+    }
+
+    fn create(source: &str, mode: &str, video: bool, gain: Level, shared: bool) -> Result<Self> {
         gst::init().map_err(|e| e.to_string())?;
         let bitrate = opus_bitrate(mode);
         let end = if let Some(rate) = bitrate {
             format!("opusenc name=encoder audio-type=restricted-lowdelay frame-size=10 bitrate={rate} complexity=7 \
-                ! rtpopuspay pt=96 ! application/x-rtp,media=audio,encoding-name=OPUS,payload=96,clock-rate=48000,encoding-params=(string)2,sprop-stereo=(string)1 \
-                ! webrtcbin name=out bundle-policy=max-bundle")
+                ! appsink name=out sync=false max-buffers=1 drop=true")
         } else {
             let encoder = match mode {
                 "music" => include_str!("media/music.gst").trim(),
@@ -153,11 +104,17 @@ impl Pipeline {
                 "pcm" | "pcm24" => "",
                 _ => return Err("Invalid mode".into()),
             };
+            let encoder = encoder.replacen("opusenc ", "opusenc name=encoder ", 1);
             let separator = if encoder.is_empty() { "" } else { " ! " };
             format!("{encoder}{separator}appsink name=out sync=false max-buffers=32 drop=false")
         };
         // Keep capture and any resampling in float before packing 24-bit PCM.
-        let convert = if mode == "pcm24" {
+        let pcm24 = mode == "pcm24";
+        let convert = if shared && pcm24 {
+            "audioconvert ! audio/x-raw,format=S24LE"
+        } else if shared {
+            "audioconvert ! audio/x-raw,format=S16LE"
+        } else if pcm24 {
             "audio/x-raw,format=F32LE ! audioresample ! audioconvert ! audio/x-raw,format=S24LE"
         } else {
             "audioconvert ! audioresample ! audio/x-raw,format=S16LE"
@@ -169,108 +126,53 @@ impl Pipeline {
         } else {
             ""
         };
-        let desc = format!("{source} ! {convert},layout=interleaved,rate=48000,channels=2{layout} ! spectrum bands=513 interval=50000000 threshold=-80 ! {end}");
+        // Apply stream volume after sample conversion (including dithering)
+        // and before the spectrum and encoder. Unity is a transparent bypass.
+        let desc = format!("{source} ! {convert},layout=interleaved,rate=48000,channels=2{layout} ! spectrum name=analyser bands=513 interval=50000000 threshold=-80 ! {end}");
         let pipeline = gst::parse_launch(&desc)
             .map_err(|e| e.to_string())?
             .downcast::<gst::Pipeline>()
             .map_err(|_| "Expected audio pipeline")?;
-        let endpoint = pipeline.by_name("out").ok_or("No audio endpoint")?;
+        let endpoint = pipeline
+            .by_name("out")
+            .and_then(|element| element.downcast::<gst_app::AppSink>().ok())
+            .ok_or("Expected an audio sink")?;
         let bus = pipeline.bus().ok_or("No audio bus")?;
-        if bitrate.is_some() {
-            // A single bundled audio stream needs just one UDP socket. Keep
-            // ICE off VPNs, public interfaces and arbitrary listening ports.
-            // The older, no-default-features bindings don't expose the
-            // WebRTCICE type. Check capabilities before setting properties.
-            endpoint
-                .find_property("ice-agent")
-                .ok_or("WebRTC ICE unavailable. Use Adaptive.")?;
-            let ice = endpoint
-                .property::<Option<glib::Object>>("ice-agent")
-                .ok_or("WebRTC ICE unavailable")?;
-            glib::subclass::SignalId::lookup("add-local-ip-address", ice.type_())
-                .ok_or("Cannot limit WebRTC to the local network. Use Adaptive.")?;
-            for name in ["min-rtp-port", "max-rtp-port", "ice-tcp"] {
-                if ice.find_property(name).is_none() {
-                    return Err(
-                        "This WebRTC backend cannot limit listening ports. Use Adaptive.".into(),
-                    );
+        // Apply changes at buffer boundaries, including the first buffer of
+        // a rebuilt WebRTC peer. No control message can delay negotiation.
+        let input = pipeline
+            .by_name("analyser")
+            .and_then(|element| element.static_pad("sink"))
+            .ok_or("No stream volume control")?;
+        input
+            .add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+                let percent = gain.get();
+                if percent == 100 {
+                    return gst::PadProbeReturn::Ok;
                 }
-            }
-            ice.set_property("ice-tcp", false);
-            ice.set_property("min-rtp-port", u32::from(local.port()));
-            ice.set_property("max-rtp-port", u32::from(local.port()));
-            if !ice.emit_by_name::<bool>("add-local-ip-address", &[&local.ip().to_string()]) {
-                return Err("Cannot use the selected LAN address for WebRTC".into());
-            }
-            let transceiver = endpoint
-                .emit_by_name::<Option<WebRTCRTPTransceiver>>("get-transceiver", &[&0i32])
-                .ok_or("WebRTC transceiver unavailable")?;
-            transceiver.set_direction(WebRTCRTPTransceiverDirection::Sendonly);
-            // Allow the caps and ICE handshake through immediately, but don't
-            // queue stale audio while the connection is being established.
-            let peer = endpoint.downgrade();
-            let pad = endpoint.static_pad("sink_0").ok_or("No WebRTC source")?;
-            pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
-                use gst_webrtc::WebRTCPeerConnectionState;
-                if peer.upgrade().is_some_and(|p| {
-                    p.property::<WebRTCPeerConnectionState>("connection-state")
-                        == WebRTCPeerConnectionState::Connected
-                }) {
-                    gst::PadProbeReturn::Remove
-                } else {
-                    gst::PadProbeReturn::Drop
-                }
-            });
-        }
+                let Some(buffer) = info.buffer_mut() else {
+                    return gst::PadProbeReturn::Drop;
+                };
+                let Ok(mut data) = buffer.make_mut().map_writable() else {
+                    // Never forward an unattenuated buffer when the user muted it.
+                    return gst::PadProbeReturn::Drop;
+                };
+                scale_pcm(data.as_mut_slice(), pcm24, percent);
+                gst::PadProbeReturn::Ok
+            })
+            .ok_or("Could not attach stream volume control")?;
         let obj = Self {
             pipeline,
             endpoint,
             bus,
+            #[cfg(test)]
+            video,
         };
         if obj.pipeline.set_state(gst::State::Playing).is_err() {
             obj.check()?;
             return Err("Unable to start capture".into());
         }
         Ok(obj)
-    }
-
-    pub fn monitor_rtp(&self, monitor: Arc<crate::network::RtpMonitor>, priority: bool) {
-        // Called after the answer, when the media transport exists.
-        let high = priority && self.request_audio_priority().is_some();
-        monitor.high_priority.store(high, Ordering::Relaxed);
-        if let Some(pad) = self.endpoint.static_pad("sink_0") {
-            pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
-                monitor.packet();
-                gst::PadProbeReturn::Ok
-            });
-        }
-    }
-
-    // The sender priority property alone can leave TOS at zero if the
-    // original caps arrived before negotiation assigned the media ID.
-    #[cfg(feature = "ice-priority")]
-    fn request_audio_priority(&self) -> Option<()> {
-        use gst_webrtc::{traits::WebRTCICEExt, WebRTCICE, WebRTCICEStream, WebRTCPriorityType};
-        let sender = self
-            .endpoint
-            .emit_by_name::<Option<WebRTCRTPTransceiver>>("get-transceiver", &[&0i32])?
-            .sender()?;
-        sender.set_priority(WebRTCPriorityType::High);
-        let transport = sender.transport()?.transport()?;
-        transport.find_property("stream")?;
-        let stream = transport
-            .property_value("stream")
-            .get::<WebRTCICEStream>()
-            .ok()?;
-        let ice = self.endpoint.property::<Option<WebRTCICE>>("ice-agent")?;
-        // Expedited Forwarding for interactive audio, only on this ICE stream.
-        ice.set_tos(&stream, 46 << 2);
-        Some(())
-    }
-
-    #[cfg(not(feature = "ice-priority"))]
-    fn request_audio_priority(&self) -> Option<()> {
-        None
     }
 
     pub fn check(&self) -> Result<Option<[u8; 40]>> {
@@ -297,26 +199,33 @@ impl Pipeline {
         if values.len() != 513 {
             return Ok(None);
         }
+        // The FFT size and sample rate are fixed across listeners.
+        static BANDS: LazyLock<[std::ops::Range<usize>; 40]> = LazyLock::new(|| {
+            let mut lo = 1;
+            std::array::from_fn(|i| {
+                let hi = ((400f32.powf((i + 1) as f32 / 40.0)).round() as usize).max(lo + 1);
+                let range = lo..hi;
+                lo = hi;
+                range
+            })
+        });
         let mut levels = [0u8; 40];
-        let mut lo = 1;
-        for (i, level) in levels.iter_mut().enumerate() {
-            let hi = ((400f32.powf((i + 1) as f32 / 40.0)).round() as usize).max(lo + 1);
-            let peak = values[lo..hi]
+        for (level, band) in levels.iter_mut().zip(BANDS.iter()) {
+            let peak = values[band.clone()]
                 .iter()
                 .filter_map(|v| v.get::<f32>().ok())
                 .fold(-80f32, f32::max);
             *level = (((peak + 76.) / 68.).clamp(0., 1.) * 100.).round() as u8;
-            lo = hi;
         }
         Ok(Some(levels))
     }
 
+    #[cfg(test)]
     pub fn packet(&self) -> Result<Option<Packet>> {
-        let sink = self
+        let Some(sample) = self
             .endpoint
-            .downcast_ref::<gst_app::AppSink>()
-            .ok_or("Expected an audio sink")?;
-        let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_mseconds(100)) else {
+            .try_pull_sample(gst::ClockTime::from_mseconds(100))
+        else {
             self.check()?;
             return Ok(None);
         };
@@ -325,9 +234,9 @@ impl Pipeline {
             // flacenc emits the file marker, STREAMINFO and tags before audio.
             return Ok(None);
         }
-        // PTS is the first sample. Convert it to the pipeline's running
-        // clock before measuring its age, even if the segment starts late.
-        let age_ms = buffer.pts().and_then(|pts| {
+        // Only Video sync sends the first sample's age. Convert its PTS
+        // to running time even if the segment starts late.
+        let age_ms = buffer.pts().filter(|_| self.video).and_then(|pts| {
             let segment = sample.segment()?.downcast_ref::<gst::ClockTime>()?;
             let start = segment.to_running_time(pts)?;
             let now = self.pipeline.current_running_time()?;
@@ -337,24 +246,6 @@ impl Pipeline {
             .into_mapped_buffer_readable()
             .map_err(|_| "Could not map audio")?;
         Ok(Some(Packet { data, age_ms }))
-    }
-
-    pub fn begin_offer(&self) -> Result<bool> {
-        let pad = self
-            .endpoint
-            .static_pad("sink_0")
-            .ok_or("No WebRTC source")?;
-        if pad.current_caps().is_none() {
-            return Ok(false);
-        }
-        local_description(&self.endpoint, "offer")?;
-        Ok(true)
-    }
-    pub fn offer(&self) -> Option<String> {
-        gathered(&self.endpoint)
-    }
-    pub fn answer(&self, text: &str) -> Result<()> {
-        remote_description(&self.endpoint, WebRTCSDPType::Answer, text)
     }
 }
 

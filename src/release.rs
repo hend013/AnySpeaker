@@ -6,7 +6,8 @@ use serde::Deserialize;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const API: &str = "repos/hend013/AnySpeaker/releases";
 pub const ARCHIVE: &str = "AnySpeaker-linux-x64.tar.gz";
-pub const MAX_ARCHIVE: usize = 64 * 1024 * 1024;
+// The desktop packages now include GTK, codecs and the audio tools.
+pub const MAX_ARCHIVE: usize = 192 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub enum Access {
