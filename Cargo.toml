@@ -7,7 +7,7 @@ license = "MIT"
 [dependencies]
 cairo-rs = { version = "0.18", features = ["png"] }
 gio = "0.18"
-glib = { version = "0.18", features = ["v2_72"] }
+glib = { version = "0.20", features = ["v2_72"] }
 gst = { package = "gstreamer", version = "0.21" }
 gst-app = { package = "gstreamer-app", version = "0.21" }
 gtk = "0.18"
