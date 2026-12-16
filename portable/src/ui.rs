@@ -483,7 +483,7 @@ mod tests {
         events: Vec<Event>,
         ui: impl FnMut(&mut egui::Ui),
     ) -> std::collections::HashMap<String, Pos2> {
-        let output = ctx.run_ui(
+        let mut output = ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen()),
                 events,
@@ -491,6 +491,8 @@ mod tests {
             },
             ui,
         );
+        // These headless tests inspect shapes without uploading textures to a GPU.
+        output.textures_delta.clear();
         output
             .shapes
             .into_iter()
@@ -528,7 +530,7 @@ mod tests {
             window
                 .control
                 .set_appearance(crate::appearance::Preferences { dark, accent });
-            let output = ctx.run_ui(
+            let mut output = ctx.run_ui(
                 RawInput {
                     screen_rect: Some(screen()),
                     system_theme: Some(egui::Theme::from_dark_mode(system_dark)),
@@ -536,6 +538,7 @@ mod tests {
                 },
                 |ui| window.draw(ui),
             );
+            output.textures_delta.clear();
             let p = Palette::new(dark.unwrap_or(system_dark), accent);
             let browser = window.control.browser_theme();
             assert_eq!(browser.dark, p.dark);
