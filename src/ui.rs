@@ -14,6 +14,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+pub const PREVIEW_LINK: &str = "http://127.0.0.1:8090/abcdefab-cdef-4abc-8def-abcdefabcdef/?v=3";
+
 pub fn pairing_code(url: &str) -> Result<Pixbuf> {
     let code = qrcode::QrCode::new(url).map_err(|e| e.to_string())?;
     // Keep a four-module white margin and scale by whole pixels so that GTK
@@ -29,8 +32,9 @@ pub fn pairing_code(url: &str) -> Result<Pixbuf> {
         }
     }
     let size = width as i32;
+    let side = size * 5;
     Pixbuf::from_mut_slice(pixels, Colorspace::Rgb, false, 8, size, size, size * 3)
-        .scale_simple(size * 4, size * 4, InterpType::Nearest)
+        .scale_simple(side, side, InterpType::Nearest)
         .ok_or("Could not render the pairing code.".into())
 }
 
@@ -56,6 +60,45 @@ pub fn wifi_priority_option() -> gtk::CheckButton {
             "Request high priority for WebRTC audio and CS4 for the WebSocket. Your network decides how to handle it.",
         )
         .build()
+}
+
+/// Keep the whole label clickable and the native checkbox accessible. GTK 3
+/// puts the indicator at the leading edge, so reverse only the container.
+pub fn switch_row(button: &gtk::CheckButton) {
+    button.style_context().add_class("switch-row");
+    button.set_direction(gtk::TextDirection::Rtl);
+    if let Some(label) = button.child() {
+        label.set_direction(gtk::TextDirection::Ltr);
+        label.set_halign(gtk::Align::Start);
+        label.set_hexpand(true);
+    }
+}
+
+pub fn symbol(name: &str, size: i32) -> gtk::Image {
+    let icon = gtk::Image::from_icon_name(Some(name), gtk::IconSize::Button);
+    icon.set_pixel_size(size);
+    icon.set_valign(gtk::Align::Center);
+    icon
+}
+
+/// Leave space for the fixed controls and window decorations on short displays.
+pub fn scrollable(content: &gtk::Box, max_height: i32, reserved: i32) -> gtk::ScrolledWindow {
+    let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_propagate_natural_height(true);
+    scroll.set_max_content_height(max_height);
+    scroll.connect_realize(move |scroll| {
+        if let Some(monitor) = scroll
+            .window()
+            .and_then(|w| w.display().monitor_at_window(&w))
+        {
+            let limit = (monitor.workarea().height() - reserved).clamp(120, max_height);
+            scroll.set_min_content_height(scroll.min_content_height().min(limit));
+            scroll.set_max_content_height(limit);
+        }
+    });
+    scroll.add(content);
+    scroll
 }
 
 pub fn indicator(window: &gtk::Window) -> Result<indicator::Indicator> {
@@ -94,11 +137,13 @@ pub fn build(
     title.set_attributes(Some(&attributes));
     let heading = gtk::Box::new(gtk::Orientation::Horizontal, 7);
     heading.set_direction(gtk::TextDirection::Ltr);
-    let logo = brand::transparent_logo(theme.clone(), 30)?;
+    let logo = brand::transparent_logo(theme.clone(), 36)?;
     logo.set_widget_name("header-logo");
     heading.add(&logo);
     heading.add(&title);
-    header.set_custom_title(Some(&heading));
+    header.pack_start(&heading);
+    // Suppress GTK's second, centred copy of the window title.
+    header.set_custom_title(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
     let notice = gtk::Label::new(None);
     notice.set_no_show_all(true);
     notice.set_line_wrap(true);
@@ -108,6 +153,7 @@ pub fn build(
     let (settings, logs, setup) = crate::settings::button(
         &window,
         native,
+        priority,
         state.clone(),
         url,
         &notice,
@@ -120,23 +166,17 @@ pub fn build(
     window.set_titlebar(Some(&header));
     // Installing a custom header resets the window title used by the desktop.
     window.set_title(TITLE);
-    let col = gtk::Box::new(gtk::Orientation::Vertical, 16);
-    col.set_border_width(24);
-    col.set_size_request(410, -1);
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    let status = gtk::Label::new(Some("Ready to pair"));
-    status.set_widget_name("status");
-    let detail = gtk::Label::new(Some("48 kHz · Stereo"));
-    detail.set_widget_name("details");
-    row.pack_start(&status, false, false, 0);
-    row.pack_end(&detail, false, false, 0);
-    col.add(&row);
-    let tcp = gtk::Label::new(None);
-    tcp.set_widget_name("tcp-stats");
-    tcp.set_no_show_all(true);
-    col.add(&tcp);
+    let player = gtk::Box::new(gtk::Orientation::Vertical, 24);
+    player.set_widget_name("player");
+    player.set_size_request(432, -1);
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 24);
+    col.set_valign(gtk::Align::Center);
+    let body = scrollable(&col, 580, 212);
+    body.set_min_content_height(370);
+    player.add(&body);
     let graph = gtk::DrawingArea::new();
-    graph.set_size_request(360, 98);
+    graph.set_widget_name("spectrum");
+    graph.set_no_show_all(true);
     let values = Rc::new(RefCell::new([0f64; 40]));
     let show = values.clone();
     graph.connect_draw(move |area, cr| {
@@ -158,42 +198,29 @@ pub fn build(
         let _ = cr.stroke();
         glib::Propagation::Proceed
     });
-    col.add(&graph);
-    let mut mixer = crate::volume::Mixer::new(&state.borrow().master);
-    col.add(&mixer.widget);
-    let qr = gtk::Image::from_pixbuf(Some(pix));
-    qr.set_halign(gtk::Align::Center);
-    qr.set_widget_name("qr");
-    col.add(&qr);
-    let hint = gtk::Label::new(Some(PAIRING_HINT));
-    hint.set_justify(gtk::Justification::Center);
-    col.add(&hint);
-    let copy = gtk::Button::with_label("Copy private link");
-    copy.set_widget_name("copy-link");
-    let link = url.to_string();
-    copy.connect_clicked(move |button| {
-        gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_text(&link);
-        button.set_label("Link copied")
-    });
-    let pairing = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    pairing.add(&notice);
-    pairing.add(&copy);
-    col.add(&pairing);
-    let warning = gtk::Button::new();
-    warning.set_widget_name("firewall-warning");
-    warning.set_no_show_all(true);
-    warning.connect_clicked(move |_| setup.emit_clicked());
-    col.add(&warning);
-    let address = crate::connection::address(url);
-    let mut previous_failure = None;
-    let mut checked_at = None::<Instant>;
-    let add_device = gtk::ToggleButton::with_label("Add device");
-    add_device.set_widget_name("add-device");
-    add_device.set_no_show_all(true);
-    col.add(&add_device);
-    let foot = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let signal = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    signal.add(&graph);
+    let paired_icon = symbol("object-select-symbolic", 30);
+    paired_icon.set_widget_name("paired-icon");
+    paired_icon.set_halign(gtk::Align::Center);
+    paired_icon.set_no_show_all(true);
+    signal.add(&paired_icon);
+    let status = gtk::Label::new(Some("Ready to pair"));
+    status.set_widget_name("status");
+    signal.add(&status);
+    let detail = gtk::Label::new(None);
+    detail.set_widget_name("details");
+    detail.set_no_show_all(true);
+    signal.add(&detail);
+    let tcp = gtk::Label::new(None);
+    tcp.set_widget_name("tcp-stats");
+    tcp.set_no_show_all(true);
+    signal.add(&tcp);
+    col.add(&signal);
     let stop_button = gtk::Button::with_label("Stop");
     stop_button.set_widget_name("stop-stream");
+    stop_button.set_image(Some(&symbol("media-playback-stop-symbolic", 16)));
+    stop_button.set_always_show_image(true);
     stop_button.set_no_show_all(true);
     let st = state.clone();
     stop_button.connect_clicked(move |_| stop(&st, StopReason::Desktop));
@@ -204,11 +231,48 @@ pub fn build(
             glib::Propagation::Stop
         }
     });
-    foot.pack_start(priority, false, false, 0);
+    col.add(&stop_button);
+    let warning = gtk::Button::new();
+    warning.set_widget_name("firewall-warning");
+    warning.set_no_show_all(true);
+    warning.connect_clicked(move |_| setup.emit_clicked());
+    col.add(&warning);
+    let address = crate::connection::address(url);
+    let mut previous_failure = None;
+    let mut checked_at = None::<Instant>;
+    let mut devices = crate::volume::DeviceList::new();
+    col.add(&devices.widget);
+    let pairing = gtk::Box::new(gtk::Orientation::Vertical, 24);
+    let qr = gtk::Image::from_pixbuf(Some(pix));
+    qr.set_halign(gtk::Align::Center);
+    qr.set_widget_name("qr");
+    pairing.add(&qr);
+    let hint = gtk::Label::new(Some(PAIRING_HINT));
+    hint.set_justify(gtk::Justification::Center);
+    pairing.add(&hint);
+    pairing.add(&notice);
+    col.add(&pairing);
+
+    // Keep pairing controls in reach even with a long device list.
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    actions.set_homogeneous(true);
+    const COPY_LINK_LABEL: &str = "Copy Share Link";
+    let copy = gtk::Button::with_label(COPY_LINK_LABEL);
+    copy.set_widget_name("copy-link");
+    let link = url.to_string();
+    copy.connect_clicked(move |button| {
+        gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_text(&link);
+        button.set_label("Link copied")
+    });
+    actions.add(&copy);
+    let add_device = gtk::ToggleButton::with_label("Add device");
+    add_device.set_widget_name("add-device");
+    add_device.set_no_show_all(true);
+    actions.add(&add_device);
+    player.add(&actions);
     let priority = priority.clone();
-    stop_button.set_valign(gtk::Align::Center);
-    foot.pack_end(&stop_button, false, false, 0);
-    col.add(&foot);
+    let spectrum = graph.clone();
+    let levels = values.clone();
     let native = native.clone();
     let direct_available = !crate::is_flatpak();
     let mut last = (String::new(), 0, (0, 0, false));
@@ -224,7 +288,7 @@ pub fn build(
         if paired != last.1 {
             // Put the private QR code away once a new page has connected.
             add_device.set_active(false);
-            copy.set_label("Copy private link");
+            copy.set_label(COPY_LINK_LABEL);
         }
         let reveal = paired == 0 || add_device.is_active();
         let failure = session.udp_warning();
@@ -257,10 +321,21 @@ pub fn build(
                 }
             }
         }
-        mixer.update(st, !reveal);
+        devices.update(st, !reveal);
         let summary = (streaming, active, reveal);
         if last.0 != codec || last.1 != paired || last.2 != summary {
             let idle = matches!(codec, "idle" | "warning");
+            if streaming == 0 {
+                levels.borrow_mut().fill(0.);
+            }
+            spectrum.set_visible(streaming > 0);
+            paired_icon.set_visible(codec == "idle" && !reveal);
+            // GtkDrawingArea ignores CSS min-height. Use the player's compact
+            // spectrum when the QR code also needs space.
+            spectrum.set_size_request(-1, if reveal { 40 } else { 164 });
+            let spacing = if reveal && active > 0 { 16 } else { 24 };
+            col.set_spacing(spacing);
+            pairing.set_spacing(spacing);
             native.set_sensitive(idle && direct_available);
             priority.set_sensitive(idle);
             stop_button.set_visible(active > 0);
@@ -270,39 +345,42 @@ pub fn build(
                 "stopping" => "Restoring PC audio…",
                 "warning" => "Check PC audio",
                 "idle" if paired == 0 => "Ready to pair",
+                "idle" if reveal => "Add device",
                 "idle" => "Paired",
                 _ => "Streaming",
             });
             status.set_tooltip_text(session.warning.as_deref());
-            detail.set_text(match codec {
+            let subtitle = match codec {
+                "idle" if reveal => "",
+                "idle" => "Tap Start Stream on a paired device.",
+                "warning" => "Audio routing issue. Hover over the status for details.",
+                "stopping" => "Please wait while the PC output is restored.",
                 _ if streaming > 1 => "48 kHz · Stereo",
-                "music" => "Opus   /   192 kbps",
-                "ima" => "ADPCM   /   48 kHz",
-                "pcm" => "16-bit PCM   /   48 kHz",
-                "pcm24" => "24-bit PCM   /   48 kHz",
-                "flac" => "16-bit FLAC   /   48 kHz",
-                "rtc" => "Opus   /   128 kbps",
-                "rtc256" => "Opus   /   256 kbps",
-                "rtc320" => "Opus   /   320 kbps",
+                "music" => "Opus · 192 kbps",
+                "ima" => "ADPCM · 48 kHz",
+                "pcm" => "16-bit PCM · 48 kHz",
+                "pcm24" => "24-bit PCM · 48 kHz",
+                "flac" => "16-bit FLAC · 48 kHz",
+                "rtc" => "Opus · 128 kbps",
+                "rtc256" => "Opus · 256 kbps",
+                "rtc320" => "Opus · 320 kbps",
                 _ => "48 kHz · Stereo",
-            });
-            mixer
+            };
+            detail.set_text(subtitle);
+            detail.set_visible(!subtitle.is_empty());
+            devices
                 .counts
                 .set_text(&format!("{paired} paired  ·  {streaming} streaming"));
-            hint.set_visible(reveal || idle || codec == "stopping");
-            hint.set_text(if codec == "warning" {
-                "Audio routing issue. Hover over the status for details."
-            } else if codec == "stopping" {
-                "Please wait while the PC output is restored."
-            } else if reveal {
+            pairing.set_visible(reveal);
+            hint.set_text(if paired == 0 {
                 PAIRING_HINT
             } else {
-                "Tap Play on a paired device to listen."
+                "Scan the QR code on another device."
             });
-            qr.set_visible(reveal);
-            pairing.set_visible(reveal);
             copy.set_visible(reveal);
-            add_device.set_visible(paired > 0 && paired < crate::protocol::MAX_DEVICES);
+            let can_add = paired > 0 && paired < crate::protocol::MAX_DEVICES;
+            actions.set_visible(reveal || can_add);
+            add_device.set_visible(can_add);
             add_device.set_label(if reveal { "Hide QR code" } else { "Add device" });
             stats.hide();
             last = (codec.to_owned(), paired, summary);
@@ -318,6 +396,8 @@ pub fn build(
         let _ = tx.try_send(());
     });
     state.borrow_mut().wake = Some(wake.clone());
+    // The spectrum starts hidden, so the initial update cannot rely on map.
+    wake();
     let changed = wake.clone();
     toggle.connect_toggled(move |_| changed());
     let changed = wake.clone();
@@ -335,7 +415,6 @@ pub fn build(
         wake();
         glib::Propagation::Proceed
     });
-    let mut master = state.borrow().master.changes().clone();
     let st = state.clone();
     let view = glib::MainContext::default().spawn_local(async move {
         let mut animating = false;
@@ -343,7 +422,6 @@ pub fn build(
         loop {
             let refresh = tokio::select! {
                 event = updates.recv() => if event.is_none() { break; } else { true },
-                volume = master.changed() => if volume.is_err() { break; } else { true },
                 _ = glib::timeout_future(next_frame.saturating_duration_since(Instant::now())), if animating => false,
             };
             let session = st.borrow();
@@ -401,7 +479,7 @@ pub fn build(
             animating = streaming > 0 || changed;
         }
     });
-    window.add(&col);
+    window.add(&player);
     window.connect_destroy(move |_| {
         view.abort();
         request_quit(&state);
@@ -417,13 +495,13 @@ fn pairing_code_preserves_the_qr_grid_and_quiet_zone() {
     let code = qrcode::QrCode::new(expected).unwrap();
     let image = pairing_code(&url).unwrap();
     let pixels = image.read_pixel_bytes();
-    let side = (code.width() + 8) * 4;
+    let side = (code.width() + 8) * 5;
     assert_eq!(image.width() as usize, side);
     assert_eq!(image.height() as usize, side);
     let grid = 4..4 + code.width();
     for y in 0..side {
         for x in 0..side {
-            let (i, j) = (x / 4, y / 4);
+            let (i, j) = (x / 5, y / 5);
             let dark = grid.contains(&i)
                 && grid.contains(&j)
                 && code[(i - 4, j - 4)] == qrcode::Color::Dark;

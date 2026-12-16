@@ -25,6 +25,19 @@ const packets=fs.readdirSync(folder).filter(name=>name.startsWith('packet-')).so
  .map(name=>fs.readFileSync(path.join(folder,name))).filter(b=>b[0]===255 && b[1]===248);
 assert.equal(packets.length,blocks);
 const decoder=new FlacDecoder();
+// Check all Rice widths and offsets, including reads that require a second
+// window, and make sure the two checksum bytes stay outside the payload.
+decoder.data=Buffer.from('719af3c52bff00','hex');
+decoder.end=(decoder.data.length-2)*8;
+const bits=Array.from(decoder.data,b=>b.toString(2).padStart(8,'0')).join('');
+for(let width=0;width<=31;width++)for(let offset=0;offset<8;offset++){
+  const start=decoder.pos=offset;
+  assert.equal(decoder.bits(width),parseInt(bits.slice(start,start+width),2)||0);
+  assert.equal(decoder.pos,start+width);
+}
+decoder.pos=decoder.end-1;
+assert.equal(decoder.bits(1),1);
+assert.throws(()=>decoder.bits(1),/Truncated/);
 let bytes=0;
 for(const [i,frame] of packets.entries()){
   const samples=decoder.decode(frame);
@@ -43,7 +56,11 @@ console.log('FLAC',blocks*1024,'stereo frames identical,',bytes,'bytes vs',raw.l
 const packed=Buffer.alloc(1024*6),values=[-8388608,-65537,-257,-1,0,1,255,256,65537,8388607];
 for(let i=0;i<2048;i++)packed.writeIntLE(values[i%values.length],3*i,3);
 const decoded=decodePCM24(packed);
-assert.throws(()=>decodePCM24(packed.subarray(1)));
+const short=decodePCM24(packed.subarray(0,6),decoded);
+assert.equal(short.length,2);
+assert.equal(decodePCM24(packed.subarray(6,12),short),short);
+assert.deepEqual(Array.from(short),[values[2]/256,values[3]/256]);
+assert.throws(()=>decodePCM24(packed.subarray(1),decoded));
 let played=0;
 const ctx={currentTime:0,sampleRate:48000,
  createBuffer(){const channels=[new Float32Array(1024),new Float32Array(1024)];return {getChannelData:c=>channels[c]}},

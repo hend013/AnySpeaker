@@ -1,159 +1,186 @@
-/* The application sets these colours from the active desktop palette. */
-#anyspeaker, #anyspeaker-header { background: @canvas; color: @ink; }
-#anyspeaker-header { box-shadow: none; border-bottom: 1px solid @divider; }
-#anyspeaker-header button { color: @ink; }
-#anyspeaker-header #wordmark {
-    font-family: "Adwaita Sans", "Inter", sans-serif;
-    font-size: 21px;
-    font-weight: 700;
-    color: @ink;
-}
-#anyspeaker label { color: @muted; font-size: 14px; }
-#anyspeaker #status { font-size: 21px; font-weight: 700; color: @ink; }
-#anyspeaker #details { font-size: 13px; font-weight: 600; color: @muted; }
-#anyspeaker #tcp-stats { color: @muted; font-size: 13px; }
-#anyspeaker #qr { padding: 8px; background: white; border-radius: 15px; }
-#anyspeaker button {
-    border: 0;
-    background: @surface;
-    color: @ink;
-    border-radius: 11px;
-    padding: 11px 15px;
-    box-shadow: none;
-    text-shadow: none;
-}
-#anyspeaker button label { color: inherit; font-weight: 600; }
-#anyspeaker button:hover { background: @hover; }
-#anyspeaker check, #settings-menu check {
-    background: @canvas;
-    border-color: @disabled;
-    box-shadow: none;
-}
-#anyspeaker #copy-link, #anyspeaker check:checked, #settings-menu check:checked {
-    background: @accent;
-    color: @on_accent;
-    border-color: @accent;
-    box-shadow: inset 0 0 0 1px alpha(@accent_text, .45);
-}
-#anyspeaker #copy-link:hover { background: @accent_hover; }
-#anyspeaker #add-device:checked { background: @secondary; color: @ink; }
-#anyspeaker #add-device:checked:hover { background: @secondary_hover; }
-#anyspeaker #stop-stream { background: @secondary; color: @ink; min-width: 64px; }
-#anyspeaker #stop-stream:hover { background: @secondary_hover; }
-#anyspeaker #stop-stream:disabled { background: @surface; color: @disabled; }
-#anyspeaker checkbutton:disabled label { color: @disabled; }
-#anyspeaker-header button.titlebutton {
-    min-height: 28px;
-    min-width: 28px;
-    padding: 0;
-    margin: 6px 1px;
-    border-radius: 50%;
-}
-
-#anyspeaker-header #settings-button {
-    min-height: 32px;
-    min-width: 32px;
-    padding: 0;
-    margin: 4px 0;
-    border-radius: 50%;
-    background: transparent;
-    color: @ink;
-}
-#anyspeaker-header #settings-button:hover,
-#anyspeaker-header #settings-button:checked {
-    background: @surface;
-    color: @accent_text;
-}
-#settings-menu, #maintenance {
-    background: @surface;
-    color: @ink;
-    border-color: @divider;
-}
-#settings-menu { border-radius: 15px; }
-#settings-menu label, #maintenance label {
-    font-size: 14px;
-    color: @ink;
-}
-#settings-menu .section {
-    font-weight: 700;
-    margin: 5px 10px 0;
-}
-#settings-menu .caption {
-    font-size: 13px;
-    color: @muted;
-    margin: 5px 10px 0;
-}
-#settings-menu checkbutton { padding: 6px 10px; }
-#settings-menu checkbutton:disabled label { color: @disabled; }
-#settings-menu separator {
-    margin: 5px 10px;
-    background: @divider;
-    min-height: 1px;
-}
-#settings-menu button, #maintenance button {
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: @ink;
-    padding: 8px 10px;
-    box-shadow: none;
-    text-shadow: none;
-}
-#settings-menu button label, #maintenance button label { color: inherit; font-weight: 500; }
-#settings-menu button:hover, #maintenance button:hover { background: @hover; }
-#settings-menu button.link, #maintenance button.link, #maintenance spinner { color: @accent_text; }
-#settings-menu button:disabled { color: @disabled; }
-#settings-menu .remove { color: @danger; }
-#maintenance #maintenance-title { font-size: 19px; font-weight: 700; }
-
-#maintenance button.proceed { background: @accent; color: @on_accent; box-shadow: inset 0 0 0 1px alpha(@accent_text, .45); }
-#maintenance button.proceed:hover { background: @accent_hover; }
-#maintenance button.remove { background: @danger; color: @on_danger; }
-#maintenance button.remove:hover { background: @danger_hover; }
+/* Match the browser player's canvas and hierarchy. The desktop supplies
+   the accent, its contrasting foreground and the spectrum gradient. */
+#anyspeaker, #anyspeaker-header, #settings-menu, #maintenance,
 #maintenance headerbar {
     background: @canvas;
     color: @ink;
-    border-bottom: 1px solid @divider;
+}
+#anyspeaker viewport, #settings-menu viewport,
+#anyspeaker scrolledwindow, #settings-menu scrolledwindow {
+    background: transparent;
+    border: none;
+}
+#anyspeaker decoration { border-radius: 14px; }
+#anyspeaker { border-radius: 0 0 14px 14px; }
+#anyspeaker-header { border-radius: 14px 14px 0 0; }
+#anyspeaker-header, #maintenance headerbar {
+    border-bottom: none;
     box-shadow: none;
+    padding: 10px 14px 4px 24px;
 }
-#anyspeaker button:focus, #settings-menu button:focus, #maintenance button:focus,
-#anyspeaker checkbutton:focus, #settings-menu checkbutton:focus {
-    outline-color: @accent_text;
+#anyspeaker-header #wordmark {
+    font-family: "Adwaita Sans", "Inter", sans-serif;
+    font-size: 28px;
+    font-weight: 700;
+    color: @ink;
 }
-#maintenance headerbar button.titlebutton {
+#anyspeaker-header button.titlebutton, #maintenance headerbar button.titlebutton,
+#anyspeaker-header #settings-button {
+    min-height: 30px;
+    min-width: 30px;
     padding: 0;
-    min-height: 28px;
-    min-width: 28px;
+    margin: 0 1px;
+    border: none;
     border-radius: 50%;
+    color: @ink;
+    background: @surface;
+    box-shadow: none;
+    -gtk-icon-shadow: none;
+}
+#anyspeaker-header #settings-button {
+    min-height: 44px;
+    min-width: 44px;
+    background: transparent;
+}
+#anyspeaker-header #settings-button:hover, #anyspeaker-header #settings-button:checked {
+    background: @surface;
+    color: @accent_text;
+}
+#anyspeaker-header button.titlebutton:hover, #maintenance headerbar button.titlebutton:hover {
+    background: @hover;
 }
 
-#anyspeaker #mixer scrolledwindow, #anyspeaker #mixer viewport { background: transparent; border: none; }
-#anyspeaker #mixer separator { background: @divider; min-height: 1px; }
-#anyspeaker #mixer .volume-title { font-weight: 600; color: @ink; }
-#anyspeaker #mixer .volume-percent { font-weight: 600; color: @accent_text; }
-#anyspeaker #mixer .volume-detail { font-size: 13px; }
-#anyspeaker #mixer button.disconnect {
-    color: @danger;
-    padding: 6px 11px;
-    border-radius: 8px;
-}
-#anyspeaker #mixer button.disconnect label { font-size: 13px; }
-#anyspeaker #mixer scale { padding: 10px; outline-color: @accent_text; }
-#anyspeaker #mixer trough, #anyspeaker #mixer highlight {
-    min-height: 6px;
-    border: none;
-    border-radius: 4px;
-    background: @divider;
-    box-shadow: none;
-}
-#anyspeaker #mixer highlight { background: @accent; }
-#anyspeaker #mixer slider {
-    min-width: 16px;
-    min-height: 16px;
-    margin: -6px;
-    border: 1px solid @canvas;
+#player { padding: 24px; }
+#player label { color: @muted; font-size: 14px; }
+#player #status { font-size: 24px; font-weight: 700; color: @ink; }
+#player #paired-icon {
+    padding: 13px;
+    margin: 8px 0 10px;
     border-radius: 50%;
-    background: @accent_text;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, .2);
+    background: @accent;
+    color: @on_accent;
+    box-shadow: inset 0 0 0 1px alpha(@accent_text, .45);
 }
-#anyspeaker #mixer slider:hover, #anyspeaker #mixer slider:active { background: @ink; }
+#player #details, #player #tcp-stats { font-size: 13px; }
+#player #qr { padding: 10px; background: white; border-radius: 20px; }
+
+#player button, #settings-menu button, #maintenance button {
+    border: none;
+    background: @surface;
+    color: @ink;
+    border-radius: 12px;
+    padding: 12px 16px;
+    box-shadow: none;
+    text-shadow: none;
+}
+#player button label, #settings-menu button label, #maintenance button label {
+    color: inherit;
+    font-size: 15px;
+    font-weight: 600;
+}
+#player button:hover, #settings-menu button:hover, #maintenance button:hover { background: @hover; }
+#player #copy-link, #maintenance button.proceed, #maintenance check:checked {
+    background: @accent;
+    color: @on_accent;
+    box-shadow: inset 0 0 0 1px alpha(@accent_text, .45);
+}
+#player #copy-link:hover, #maintenance button.proceed:hover { background: @accent_hover; }
+#player #copy-link { padding: 15px; border-radius: 14px; }
+#player #copy-link label { font-size: 18px; font-weight: 700; }
+#player #add-device:checked { background: @secondary; color: @ink; }
+#player #add-device:checked:hover { background: @secondary_hover; }
+#player #stop-stream {
+    border: 1px solid @danger;
+    border-radius: 14px;
+    color: @danger;
+    padding: 13px;
+}
+#player #stop-stream image { margin-right: 6px; }
+#player #stop-stream label { font-size: 16px; font-weight: 700; }
+#player #firewall-warning { color: @accent_text; }
+#player button:active, #settings-menu button:active, #maintenance button:active { opacity: .8; }
+#anyspeaker button:focus, #settings-menu button:focus, #maintenance button:focus,
+#settings-menu checkbutton:focus, #maintenance checkbutton:focus {
+    outline: 2px solid @accent_text;
+    outline-offset: 2px;
+    -gtk-outline-radius: 16px;
+}
+#player #copy-link:focus { -gtk-outline-radius: 18px; }
+#anyspeaker-header button:focus, #maintenance headerbar button:focus {
+    -gtk-outline-radius: 50%;
+}
+/* Keep keyboard focus inside the scrollable area so its sides stay visible. */
+#player scrolledwindow button:focus, #settings-menu scrolledwindow button:focus,
+#settings-menu scrolledwindow checkbutton:focus {
+    outline-offset: -4px;
+    -gtk-outline-radius: 10px;
+}
+
+#player #connected-devices .device-heading { font-size: 15px; font-weight: 600; color: @ink; }
+#player .device-row { padding: 10px 0; }
+#player .device-row + .device-row { border-top: 1px solid @divider; }
+#player .device-icon {
+    background: @surface;
+    color: @accent_text;
+    padding: 8px;
+    border-radius: 12px;
+}
+#player .device-title { font-size: 16px; font-weight: 600; color: @ink; }
+#player .device-detail { font-size: 13px; }
+#player button.disconnect { color: @danger; padding: 9px 12px; border-radius: 11px; }
+#player button.disconnect label { font-size: 13px; }
+
+/* The same 46 × 27 switch as the player, on a native GTK check button. */
+#settings-menu .switch-row { padding: 7px 8px; }
+#settings-menu .switch-row label {
+    font-size: 15px;
+    font-weight: 600;
+    margin: 0;
+    color: @ink;
+}
+.switch-row check {
+    -gtk-icon-source: none;
+    min-width: 46px;
+    min-height: 27px;
+    margin: 0 0 0 14px;
+    padding: 0;
+    border: none;
+    border-radius: 16px;
+    box-shadow: none;
+    background: @switch_rail;
+    background-image: radial-gradient(circle closest-side, white 75%, alpha(white, 0) 80%);
+    background-size: 27px 27px;
+    background-repeat: no-repeat;
+    background-position: left center;
+    transition: background-position 145ms ease-out, background-color 120ms ease-out;
+}
+.switch-row check:checked {
+    background-color: @accent;
+    background-image: radial-gradient(circle closest-side, @on_accent 75%, alpha(@on_accent, 0) 80%);
+    background-position: right center;
+    box-shadow: inset 0 0 0 1px alpha(@accent_text, .65);
+}
+#settings-menu .switch-row:disabled label { color: @disabled; }
+.switch-row:disabled check { opacity: .58; }
+
+#settings-menu { border-radius: 20px; border-color: @divider; }
+#settings-content { padding: 10px 12px; }
+#settings-menu label, #maintenance label { font-size: 14px; color: @ink; }
+#settings-menu #settings-title, #maintenance #maintenance-title {
+    font-size: 20px;
+    font-weight: 700;
+}
+#settings-menu #settings-title, #settings-menu .section { margin-left: 8px; }
+#settings-menu .section { font-size: 16px; font-weight: 700; margin-top: 5px; }
+#settings-menu .caption { font-size: 13px; color: @muted; margin: 0 8px 4px; }
+#settings-menu separator { margin: 5px 8px; background: @divider; min-height: 1px; }
+#settings-menu button { padding: 7px 8px; background: transparent; }
+#settings-menu #audio-source:not(:disabled) .source-caption { font-weight: 500; color: @muted; }
+#settings-menu button:hover { background: @surface; }
+#settings-menu button image, #settings-menu #settings-done,
+#settings-menu button.link, #maintenance button.link, #maintenance spinner { color: @accent_text; }
+#settings-menu button:disabled, #settings-menu button:disabled image { color: @disabled; }
+#settings-menu button.remove, #settings-menu button.remove image { color: @danger; }
+#maintenance button.link { background: transparent; }
+#maintenance button.remove { background: @danger; color: @on_danger; }
+#maintenance button.remove:hover { background: @danger_hover; }

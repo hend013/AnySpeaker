@@ -75,6 +75,7 @@ mod tests {
         Interface {
             name: name.into(),
             index: None,
+            mac_addr: None,
             addr: IfAddr::V4(Ifv4Addr {
                 ip,
                 netmask: Ipv4Addr::from(

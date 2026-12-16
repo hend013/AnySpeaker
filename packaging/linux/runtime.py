@@ -115,7 +115,8 @@ def fallback_icons(folder, sources):
         css = Path(tmp) / "symbolic.css"
         css.write_text("path { fill: black !important; }")
         for name in ("emblem-system", "network-wireless", "folder-open", "edit-delete",
-                     "view-refresh", "window-minimize", "window-close"):
+                     "view-refresh", "window-minimize", "window-close",
+                     "media-playback-stop", "object-select", "phone", "go-next"):
             source = next(icons.glob(f"*/*/{name}-symbolic.svg"), None)
             if source is None:
                 raise ValueError(f"Missing Adwaita icon: {name}")

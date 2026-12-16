@@ -12,6 +12,9 @@ use tokio::sync::broadcast;
 const FORMAT: &str =
     "audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=2,channel-mask=(bitmask)0x3";
 
+// Leave room for the next audio packet before each 50 ms spectrum update.
+pub const CHECK_INTERVAL: Duration = Duration::from_millis(35);
+
 #[derive(Default)]
 pub struct Engine(Mutex<Vec<Weak<Encoder>>>);
 
@@ -32,7 +35,7 @@ impl Source {
         gst::init().map_err(|e| e.to_string())?;
         let epoch = protocol::epoch();
         let desc = format!("{input} ! audio/x-raw,format=F32LE ! audioconvert ! audioresample ! {FORMAT} ! appsink name=raw sync=false");
-        let pipeline = gst::parse_launch(&desc)
+        let pipeline = gst::parse::launch(&desc)
             .map_err(|e| e.to_string())?
             .downcast::<gst::Pipeline>()
             .map_err(|_| "Expected capture pipeline")?;
@@ -40,6 +43,8 @@ impl Source {
             .by_name("raw")
             .and_then(|e| e.downcast::<gst_app::AppSink>().ok())
             .ok_or("Missing capture sink")?;
+        // The callback pulls every sample. No one reads GstBaseSink's preview.
+        sink.set_enable_last_sample(false);
         let source = Self {
             pipeline,
             outputs: Default::default(),
@@ -68,26 +73,27 @@ impl Source {
                         .or_else(|| buffer.duration())
                         .unwrap_or_default();
                     // Carry first-sample time across pipelines and across listener joins.
-                    let pts = now
-                        .duration_since(epoch)
-                        .saturating_sub(Duration::from_nanos(age.nseconds()));
+                    let elapsed = now.duration_since(epoch);
+                    let pts = elapsed.saturating_sub(Duration::from_nanos(age.nseconds()));
                     drop(sample);
-                    buffer
-                        .make_mut()
-                        .set_pts(gst::ClockTime::from_nseconds(pts.as_nanos() as u64));
+                    let writable = buffer.make_mut();
+                    writable.set_pts(gst::ClockTime::from_nseconds(pts.as_nanos() as u64));
                     let interval = previous.replace(now).map(|last| {
                         gst::ClockTime::from_nseconds(now.duration_since(last).as_nanos() as u64)
                     });
                     gst::meta::ReferenceTimestampMeta::add(
-                        buffer.make_mut(),
+                        writable,
                         &clock,
-                        gst::ClockTime::from_nseconds(now.duration_since(epoch).as_nanos() as u64),
+                        gst::ClockTime::from_nseconds(elapsed.as_nanos() as u64),
                         interval,
                     );
-                    // Each appsrc has its own bounded, downstream-leaky queue. A clone
-                    // only takes a GStreamer reference to the pooled float samples.
-                    for input in outputs.lock().unwrap().iter() {
-                        let _ = input.push_buffer(buffer.clone());
+                    // Transfer ownership to the final bounded appsrc queue. Only
+                    // additional encoders need a reference to these float samples.
+                    if let Some((last, others)) = outputs.lock().unwrap().split_last() {
+                        for input in others {
+                            let _ = input.push_buffer(buffer.clone());
+                        }
+                        let _ = last.push_buffer(buffer);
                     }
                     Ok(gst::FlowSuccess::Ok)
                 })
@@ -310,7 +316,7 @@ impl Encoder {
         }
         if status
             .updated
-            .is_none_or(|at| at.elapsed() >= Duration::from_millis(35))
+            .is_none_or(|at| at.elapsed() >= CHECK_INTERVAL)
         {
             status.updated = Some(Instant::now());
             if let Some(bus) = self.source.pipeline.bus() {
@@ -514,22 +520,31 @@ mod tests {
         let engine = Engine::default();
         let mut feed = engine.subscribe(TONE, &format("rtc"), 100).unwrap();
         let input = feed.encoder.input.static_pad("src").unwrap();
+        let started = Arc::new(std::sync::OnceLock::new());
+        let probe = started.clone();
         input
-            .add_probe(gst::PadProbeType::BUFFER, |_, _| {
+            .add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                // Keep capturing, but don't let the backlog evict the delayed
+                // packet from the four-packet WebRTC queue before we read it.
+                if probe.set(Instant::now()).is_err() {
+                    return gst::PadProbeReturn::Drop;
+                }
                 std::thread::sleep(Duration::from_millis(45));
-                gst::PadProbeReturn::Remove
+                gst::PadProbeReturn::Ok
             })
             .unwrap();
-        // A newer input has arrived on the source while this branch stalled.
-        // Using that timestamp would make this old packet appear fresh.
-        for _ in 0..4 {
+        loop {
             let (packet, _, _) = receive(&mut feed).await;
-            if packet.encoding >= Duration::from_millis(40) {
+            // Ignore any packets encoded before the probe was installed.
+            if started.get().is_some_and(|&at| packet.ready >= at) {
+                assert!(
+                    packet.encoding >= Duration::from_millis(40),
+                    "Delayed encoder packet was marked fresh"
+                );
                 assert!(packet.encoding > crate::rtc::MAX_QUEUE);
                 return;
             }
         }
-        panic!("Delayed encoder packet was marked fresh");
     }
 
     #[tokio::test(flavor = "current_thread")]

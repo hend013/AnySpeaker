@@ -8,7 +8,7 @@
   <strong>My monitor doesn’t have speakers. My&nbsp;phone&nbsp;does.</strong><br>
   Play audio from your Linux computer through your phone.<br>
   Your audio stays on your local network.<br>
-  Scan the QR code to start listening. No phone app or account needed.
+  Scan the QR code and tap <strong>Start Stream</strong>. No phone app or account needed.
 </p>
 
 <p align="center">
@@ -16,10 +16,10 @@
 </p>
 
 <p align="center">
-  <a href="docs/screenshots/linux.png"><img src="docs/screenshots/linux.png" width="440" align="middle" alt="AnySpeaker streaming stereo audio from a computer, with a live spectrum and a Stop button"></a>
-  <a href="docs/screenshots/player.png"><img src="docs/screenshots/player.png" width="240" align="middle" alt="Mobile browser player showing the same audio spectrum, four playback presets, speaker EQ and a Settings gear"></a>
+  <a href="docs/screenshots/linux.png"><img src="docs/screenshots/linux.png" width="410" align="middle" alt="AnySpeaker on Linux streaming to a phone and tablet, with a live spectrum, Stop all and Add device"></a>
+  <a href="docs/screenshots/player.png"><img src="docs/screenshots/player.png" width="252" align="middle" alt="Phone player showing album artwork, a live spectrum, playback presets, speaker EQ and media controls with a seek bar"></a>
   <br>
-  <sub>AnySpeaker on your computer and the player in your phone’s browser.</sub>
+  <sub>AnySpeaker streaming to two devices, with playback controls in the phone’s browser.</sub>
 </p>
 
 I’ve never been smart enough to buy a monitor with speakers, nor do I want to spend the money on a comfortable headset or a set of speakers.
@@ -50,20 +50,31 @@ Connect your phone and computer to the **same trusted local network**. Both can 
 
 1. **Open AnySpeaker** on your computer and put on a song or video.
 2. **Scan the QR code** with your phone and open the link in your browser. You may see **Not Secure** beside the address because the player uses HTTP.
-3. **Playback starts automatically** when the browser allows sound. If the page stays paired and shows **Play**, tap it once. Wait until you hear audio before [locking your phone](docs/GUIDE.md#listen-with-the-screen-locked).
+3. When you see **Paired successfully**, tap **Start Stream**. Wait until you hear audio before [locking your phone](docs/GUIDE.md#listen-with-the-screen-locked).
 
-To listen together, select **Add device** on the computer and scan the same QR code on each phone or tablet. Up to eight browser pages can stay paired and stream at once. Everyone listening can [play, pause or skip tracks](docs/GUIDE.md#control-playback-from-your-phone) on the computer. Each listener can choose their own audio quality.
+To listen together, select **Add device** on the computer and scan the same QR code on each phone or tablet. Tap **Start Stream** on each device when you’re ready. Up to eight browser pages can stay paired and stream at once. Everyone listening can [play, pause or skip tracks](docs/GUIDE.md#control-playback-from-your-phone) on the computer. Each listener can choose their own audio quality.
 
-To name your device, open **Settings → Device name** on your phone. While streaming, drag the on-screen slider or tap **−** or **+** to change the PC’s **Master volume** for everyone. Your phone’s physical volume buttons adjust only your phone. You can also adjust one listener’s volume under **Connected devices** on the computer. [How the volume controls work](docs/GUIDE.md#manage-device-volume)
+Edit **Device name** on the pairing screen or in **Settings** while listening. Use your phone’s physical buttons to adjust the listening volume. AnySpeaker keeps its temporary output at 100% and leaves your PC speakers’ volume and mute settings alone. [How volume works](docs/GUIDE.md#manage-device-volume)
 
-On the computer, [**Connected devices**](docs/GUIDE.md#connected-devices) lists each paired browser page. Click **Disconnect** beside a device to remove it and end its stream. Other listeners keep playing. A disconnected device can tap **Play** to pair again while the private link is valid.
+On the computer, [**Connected devices**](docs/GUIDE.md#connected-devices) lists each paired browser page. Click **Disconnect** beside a device to remove it and end its stream. Other listeners keep playing. Tap **Reconnect and Resume** on the device to pair again. If you see **Connection closed**, open AnySpeaker on the computer and scan the QR code again.
 
-To stop playback and stay paired, tap **Stop Stream** on your device or use **Stop all** on the computer to end all streams together. The computer restores its previous audio output when the last listener stops or disconnects.
+On your device, tap **Stop Stream** and choose **Stop and stay paired** or **Stop and disconnect**. On the computer, **Stop all** ends all streams and keeps devices paired. The computer restores its previous audio output when the last listener stops or disconnects.
 
 <!-- demo:start -->
 <p align="center">
-  <a href="docs/demo/anyspeaker.mp4"><img src="docs/demo/anyspeaker.gif" width="800" alt="Open AnySpeaker on the computer, scan its QR code with your phone, open the link and tap Play. Both devices show the music playing."></a>
+  <a href="docs/demo/anyspeaker.mp4"><img src="docs/demo/anyspeaker.gif" width="800" alt="Open AnySpeaker, scan the QR code and open the link. When the phone shows Paired successfully, tap Start Stream. Both screens show the music playing."></a>
 </p>
+
+<details>
+<summary>See the phone controls in light mode</summary>
+
+<p align="center">
+  <a href="docs/demo/paired.png"><img src="docs/demo/paired.png" width="236" alt="Phone paired with Studio PC, ready to edit the device name, test the speaker or tap Start Stream"></a>
+  <a href="docs/demo/playing.png"><img src="docs/demo/playing.png" width="236" alt="Music playing from Studio PC with Auto selected and controls to pause, skip or seek"></a>
+  <a href="docs/demo/stop.png"><img src="docs/demo/stop.png" width="236" alt="Stop streaming dialog offering Stop and stay paired, Stop and disconnect or Cancel"></a>
+</p>
+
+</details>
 <!-- demo:end -->
 
 By default, everyone listening sees the current track, artwork and progress when available. If the media player supports seeking, anyone listening can drag the progress bar for everyone. To hide these details and disable seeking, turn off [**Share now playing information**](docs/GUIDE.md#share-now-playing-information) under **Settings → Privacy** on your computer.
@@ -80,7 +91,7 @@ If you choose **Settings → Check for updates** on your computer, AnySpeaker co
 
 ## Playback
 
-Start with **Auto**. It adjusts audio quality when Wi-Fi is uneven. Tap another preset while listening and playback resumes after a short pause.
+Start with **Auto**. It adjusts audio quality when Wi-Fi is uneven. Tap another preset while listening and playback resumes after a short pause. AnySpeaker keeps the audio off your PC speakers during the switch.
 
 | What’s happening | What I’d try |
 | --- | --- |
@@ -91,7 +102,7 @@ Start with **Auto**. It adjusts audio quality when Wi-Fi is uneven. Tap another 
 | I only want audio from one app | Choose [**Audio source**](docs/GUIDE.md#stream-one-application) under **Settings → Advanced capture** on the computer. |
 | Nearby phones sound out of step | Turn on [**Sync devices**](docs/GUIDE.md#sync-devices) under **Settings → Advanced playback** on each one. |
 
-Tap the gear to show **connection quality**, see **playback stats** or slow the spectrum animation with **Low power mode**. The [playback guide](docs/GUIDE.md#choosing-playback-settings) covers buffering, audio formats and automatic reconnection.
+Tap the gear and enable **Show connection quality** to see the connection rating and playback stats. **Low power mode** slows the spectrum animation. The [playback guide](docs/GUIDE.md#choosing-playback-settings) covers buffering, audio formats and automatic reconnection.
 
 ## Need a hand?
 
@@ -118,7 +129,7 @@ If access is blocked, select only the ports you need. Choose **Allow access**, a
 
 Tap **Test speaker**. If you can’t hear the tone, check your phone’s volume and audio output. If you can, check that something’s playing on your computer. Look for **AnySpeaker** in the sound mixer and check that your app is playing through it.
 
-If there’s still no sound, choose **Adaptive** under **Settings → Advanced playback → Connection**. If playback has stopped, tap **Play**. After [allowing UDP 8090](docs/FIREWALL.md#linux), select **Auto** again to retry WebRTC.
+If there’s still no sound, choose **Adaptive** under **Settings → Advanced playback → Connection**. If playback has stopped, tap **Start Stream**. After [allowing UDP 8090](docs/FIREWALL.md#linux), select **Auto** again to retry WebRTC.
 
 </details>
 

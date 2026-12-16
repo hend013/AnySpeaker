@@ -1,7 +1,8 @@
+const playerPage = document.querySelector('main');
 const btn = document.querySelector('#toggle');
+const startLabel = 'Start Stream';
 const info = document.querySelector('#status');
 const computerName = info.dataset.computer || 'your computer';
-const playingStatus = 'Playing from ' + computerName;
 const settings = document.querySelector('#settings');
 const options = document.querySelector('#options');
 settings.onclick = () => {
@@ -14,12 +15,15 @@ options.onclose = () => {
   saveDeviceName();
   nameHome.append(nameRow);
 };
-document.querySelector('#done').onclick = () => {
+function closeSettings() {
   if (options.close) options.close();
   else {
     options.removeAttribute('open');
     options.onclose();
   }
+}
+document.querySelector('#done').onclick = () => {
+  closeSettings();
   settings.focus();
 };
 const transport = document.querySelector('#transport');
@@ -31,23 +35,25 @@ audio.onplaying = () => {
   showRTCStatus();
 };
 audio.onpause = () => {
+  updateSpectrumVisibility();
   if (pc && audio.srcObject && audio.paused && !document.hidden) playTrack(pc);
 };
 const report = document.querySelector('#report');
 const adaptive = () => transport.value !== 'rtc';
 const stats = document.querySelector('#stats');
 const quality = document.querySelector('#quality');
-function preference(name, display) {
+function preference(name, onChange, defaultOn = false) {
   const toggle = document.querySelector('#' + name);
   const key = 'anyspeaker.' + name;
+  let saved;
   try {
-    toggle.checked = localStorage.getItem(key) === 'true';
+    saved = localStorage.getItem(key);
   } catch {
-    toggle.checked = false;
+    // Use the default when storage is unavailable.
   }
-  if (display) display.hidden = !toggle.checked;
+  toggle.checked = saved == null ? defaultOn : saved === 'true';
   toggle.onchange = () => {
-    if (display) display.hidden = !toggle.checked;
+    onChange?.();
     try {
       localStorage.setItem(key, String(toggle.checked));
     } catch {
@@ -56,9 +62,17 @@ function preference(name, display) {
   };
   return toggle;
 }
-preference('showStats', stats);
-preference('showQuality', quality);
+const qualityToggle = preference('showQuality', updateReadings);
+const statsToggle = preference('showStats', updateReadings, true);
+const statsOption = document.querySelector('#statsOption');
 const lowPower = preference('lowPower');
+
+function updateReadings() {
+  // A saved stats preference alone must never show readings on the player.
+  quality.hidden = statsOption.hidden = !qualityToggle.checked;
+  stats.hidden = !qualityToggle.checked || !statsToggle.checked;
+}
+updateReadings();
 
 function showQuality(grade, detail) {
   const line = grade + ' connection · ' + detail;
@@ -69,13 +83,63 @@ function showQuality(grade, detail) {
 const guidance = document.querySelector('#guidance');
 const normalGuidance = guidance.textContent;
 
-function setAction(label) {
-  btn.textContent = label;
-  btn.classList.toggle('stop', label === 'Stop Stream');
-  presetHint.hidden = label !== 'Play';
-  nameHome.hidden = label !== 'Play';
-  if (label === 'Stop Stream') connectControls(ws);
+// Only an explicit tap on Stop Stream needs confirmation. Keep audio and
+// heartbeats running while the dialog is open, and never stop a new stream.
+const stopPrompt = document.querySelector('#stopPrompt');
+const cancelStop = document.querySelector('#cancelStop');
+let stopTarget;
+function askToStop() {
+  if (!ws || stopTarget) return;
+  stopTarget = ws;
+  if (stopPrompt.showModal) stopPrompt.showModal();
+  else {
+    stopPrompt.setAttribute('open', '');
+    cancelStop.focus();
+  }
 }
+function dismissStop() {
+  if (!stopTarget) return;
+  stopTarget = null;
+  if (stopPrompt.close) stopPrompt.close();
+  else {
+    stopPrompt.removeAttribute('open');
+    btn.focus();
+  }
+}
+function confirmStop(disconnect) {
+  const target = stopTarget;
+  dismissStop();
+  if (!target || target !== ws) return;
+  attempts = 0;
+  if (disconnect) unpair(pairingLost);
+  else stop();
+}
+stopPrompt.oncancel = () => { stopTarget = null; };
+cancelStop.onclick = dismissStop;
+document.querySelector('#stopOnly').onclick = () => confirmStop(false);
+document.querySelector('#stopDisconnect').onclick = () => confirmStop(true);
+
+function setAction(label) {
+  const streaming = label === 'Stop Stream';
+  const disconnected = label === startLabel && !pairSocket;
+  // Keep the reconnect screen in place while the new pairing is pending.
+  playerPage.classList.toggle('disconnected', disconnected || pendingPlay === 'reconnect');
+  playerPage.classList.toggle('closed', linkClosed);
+  btn.hidden = btn.disabled = linkClosed;
+  if (disconnected) {
+    if (options.open) closeSettings();
+    label = linkClosed ? '' : 'Reconnect and Resume';
+  }
+  if (!streaming) dismissStop();
+  btn.textContent = label;
+  btn.classList.toggle('stop', streaming);
+  if (streaming) btn.setAttribute('aria-haspopup', 'dialog');
+  else btn.removeAttribute('aria-haspopup');
+  presetHint.hidden = label !== startLabel || !presetHint.textContent;
+  nameHome.hidden = label !== startLabel || !!trackPrompt;
+  if (streaming) connectControls(ws);
+}
+
 let warningShown = false;
 
 function showSlowTimers(slow) {
@@ -92,7 +156,7 @@ function scheduleResume(message, delay, handoffRetries = 0) {
   setAction('Cancel');
   reconnect = setTimeout(() => {
     reconnect = null;
-    if (document.hidden) return stop('Playback paused. Select Play to restart.');
+    if (document.hidden) return stop('Playback paused. Tap Start Stream to restart.');
     play(true, handoffRetries)
   }, delay);
 }
@@ -133,36 +197,64 @@ const fallback = document.querySelector('#fallback');
 const eq = document.querySelector('#eq'), musicNote = document.querySelector('#musicNote');
 const presetHint = document.querySelector('#presetHint');
 const modes = [
-  {id:'auto', connection:'rtc', codec:'music', buffer:'48',
-   hint:'Tries another connection if playback fails.'},
-  {id:'video', connection:'adaptive', codec:'music', buffer:'48',
-   hint:'Skips late audio to keep up with the picture.'},
-  {id:'music', connection:'adaptive', codec:'flac', buffer:'125',
-   hint:'Works best with a strong Wi-Fi signal.'},
-  {id:'smooth', connection:'adaptive', codec:'music', buffer:'190',
-   hint:'Adds a little delay to handle uneven Wi-Fi.'}
+  {id:'auto', connection:'rtc', codec:'music', buffer:'48'},
+  {id:'video', connection:'adaptive', codec:'music', buffer:'48'},
+  {id:'music', connection:'adaptive', codec:'flac', buffer:'125'},
+  {id:'smooth', connection:'adaptive', codec:'music', buffer:'190'}
 ];
 
+function matchesPreset(mode) {
+  return transport.value === mode.connection &&
+      (adaptive() ? codec.value === mode.codec && buffer.value === mode.buffer :
+                    opus.value === 'rtc256');
+}
+
 function showPreset() {
-  let description = 'Custom playback. Adjust it in Settings or choose a preset above.';
+  let description = 'Custom playback';
   for (const mode of modes) {
-    const matches = transport.value === mode.connection &&
-        (adaptive() ? codec.value === mode.codec && buffer.value === mode.buffer :
-                      opus.value === 'rtc256');
+    const matches = matchesPreset(mode);
     document.querySelector('#' + mode.id).checked = matches;
-    if (matches) description = mode.hint;
+    if (matches) description = '';
   }
   presetHint.textContent = syncDevices.checked ? 'Sync devices · 250 ms delay' : description;
+  presetHint.hidden = btn.textContent !== startLabel || !presetHint.textContent;
 }
 
 const audioError = 'Audio could not start. Try opening the link directly in your browser.';
+// The two WebSockets can reach the desktop in either order. Keep the old
+// transport (including its Worker or RTC peer) alive until the PC confirms
+// it will keep the output routed through the preset change.
+let retiring, switchRequested = false, pendingSwitches = 0;
+function closeRetiringStream() {
+  retiring?.socket.close();
+  retiring?.peer?.close();
+  retiring = null;
+}
+function switchReady() {
+  // Replies arrive in order. A cancelled request can still have a reply
+  // in flight when the user presses Start Stream and changes presets again.
+  if (!pendingSwitches || --pendingSwitches || !retiring) return;
+  clearTimeout(reconnect);
+  closeRetiringStream();
+  scheduleResume('Switching playback…', 100, 2);
+}
+function cancelSwitch() {
+  if (switchRequested && pairSocket?.readyState === 1) pairSocket.send('switch:cancel');
+  switchRequested = false;
+  closeRetiringStream();
+}
 function restartPlayback() {
-  if (autoplayCheck) stop();
   if (pendingPlay) {
     stop();
     return play(false);
   }
   if (!ws && !reconnect) return;
+  if (ws?.readyState === 1 && ws.onmessage && pairSocket?.readyState === 1) {
+    retiring = {socket: ws, peer: pc};
+    switchRequested = true;
+    pendingSwitches++;
+    pairSocket.send('switch');
+  }
   stop(undefined, true);
   attempts = 0;
   requestPlaybackSession();
@@ -176,7 +268,12 @@ function restartPlayback() {
   } else {
     prepareWebRTC();
   }
-  scheduleResume('Switching playback…', 100, 2);
+  if (retiring) {
+    // Multiple quick choices reuse the same pending confirmation.
+    info.textContent = 'Switching playback…';
+    setAction('Cancel');
+    reconnect = setTimeout(() => stop('Unable to switch. Tap Start Stream to retry.'), 2000);
+  } else scheduleResume('Switching playback…', 100, 2);
 }
 
 for (const mode of modes) {
@@ -279,21 +376,21 @@ function sendReport(now, metrics) {
 
 const canvas = document.querySelector('#spectrum'), paint = canvas.getContext('2d');
 const target = new Float32Array(40), bars = new Float32Array(40);
-let drawing = false, lastDraw = -Infinity, received = 0;
+let drawing = false, flat = false, lastDraw = -Infinity, received = 0;
 
 function draw(t) {
   if (document.hidden) {
     drawing = false;
     return;
   }
-  if (t - lastDraw < 32 && !lowPower.checked) {
+  const slow = lowPower.checked;
+  if (t - lastDraw < 32 && !slow) {
     requestAnimationFrame(draw);
     return
   }
   lastDraw = t;
   if (t - received > 300) target.fill(0);
-  // Cut the bars out of the canvas to reveal a CSS gradient. Its system
-  // colours can change even while the waveform is idle, without reading them.
+  // Cut the bars out to reveal the desktop accent gradient at either size.
   paint.globalCompositeOperation = 'source-over';
   paint.fillRect(0, 0, 800, 300);
   paint.globalCompositeOperation = 'destination-out';
@@ -301,28 +398,35 @@ function draw(t) {
   paint.lineCap = 'round';
   paint.beginPath();
   let moving = false;
+  flat = true;
   for (let i = 0; i < 40; i++) {
     const diff = target[i] - bars[i];
-    bars[i] += diff * (lowPower.checked ? 1 : diff > 0 ? .60 : .22);
+    bars[i] += diff * (slow ? 1 : diff > 0 ? .60 : .22);
     if (Math.abs(diff) < .001)
       bars[i] = target[i];
     else
       moving = true;
+    if (bars[i] !== 0) flat = false;
     const y = .1 + bars[i] * 140, x = i * 20 + 10;
     paint.moveTo(x, 150 - y);
     paint.lineTo(x, 150 + y)
   }
   paint.stroke();
-  drawing = moving || t - received < 310;
+  drawing = !flat && (moving || t - received < 310);
   if (drawing) {
-    if (lowPower.checked) setTimeout(() => requestAnimationFrame(draw), 250);
+    if (slow) setTimeout(() => requestAnimationFrame(draw), 250);
     else requestAnimationFrame(draw);
   }
 }
 
 function spectrum(frame) {
-  if (frame && (document.hidden || lowPower.checked && performance.now() - received < 240)) return;
-  received = performance.now();
+  if (frame && document.hidden) return;
+  const now = performance.now();
+  if (frame && lowPower.checked && now - received < 240) return;
+  received = now;
+  // Silence still arrives at the normal stream cadence. Once the bars have
+  // settled, leave the canvas idle until sound returns or the theme changes.
+  if (!drawing && flat && frame === quietSpectrum) return;
   for (let i = 0; i < 40; i++)
     target[i] = frame ? (frame.charCodeAt(i + 4) - 33) / 90 : 0;
   if (!drawing) {
@@ -331,12 +435,15 @@ function spectrum(frame) {
   }
 }
 function colourCanvas() {
-  // Read only the page's fixed background token, never the native accent.
-  paint.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim();
+  // Resolve system colours too, even when a high-contrast palette changes
+  // and the CSS variable still reads "Canvas".
+  paint.fillStyle = getComputedStyle(document.body).backgroundColor;
+  document.querySelector('meta[name="theme-color"]').content = paint.fillStyle;
+  flat = false; // Repaint the background even if the page was hidden during the change.
   if (!drawing) spectrum(null);
 }
 colourCanvas();
-for (const query of ['(prefers-color-scheme: light)', '(forced-colors: active)'])
+for (const query of ['(forced-colors: active)', '(forced-colors: active) and (prefers-color-scheme: dark)'])
   window.matchMedia?.(query).addEventListener?.('change', colourCanvas);
 
 // Request media playback in the user's tap, before WebRTC negotiation or
@@ -370,19 +477,19 @@ document.querySelector('#test').onclick = () => {
   tone.start();
   tone.stop(a.currentTime + .45)
 };
-// Check unmuted playback on the same element that will receive WebRTC.
+// Start the WebRTC audio element during the user's tap, before negotiation.
 // Keep it active through negotiation without restarting a 10 ms loop.
 // 3.5 s of mono 8 kHz PCM. The header includes the first silent sample,
 // followed by 9333 groups of three. No network request or audible tone.
 function prepareElement() {
   audio.src = 'data:audio/wav;base64,UklGRoRtAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YWBtAACA' +
       'gICA'.repeat(9333);
-  return Promise.resolve(audio.play()).then(() => true, () => false);
+  return Promise.resolve(audio.play());
 }
 
 function prepareWebRTC() {
-  if (!audio.getAttribute('src')) prepareElement();
-  // Safari may only let Web Audio start inside the original Play gesture.
+  if (!audio.getAttribute('src')) prepareElement().catch(() => {});
+  // Safari may only let Web Audio start inside the original tap.
   // Keep that output available until WebRTC has actually started playing.
   try {
     ctx ??= output();
@@ -395,38 +502,10 @@ function resetElement() {
   audio.pause?.();
   audio.removeAttribute('src');
   audio.srcObject = null;
+  updateSpectrumVisibility();
 }
 
-let autoplayCheck, wakeTimer;
-function tryAutoplay() {
-  // Some browsers leave resume() pending until a user gesture. Keep Play
-  // available and never steal the PC output while awaiting permission.
-  const check = autoplayCheck = setTimeout(() => {
-    if (autoplayCheck === check) stop();
-  }, adaptive() ? 1500 : 3000);
-  const ready = allowed => {
-    if (autoplayCheck !== check) return;
-    clearTimeout(check);
-    autoplayCheck = null;
-    if (!allowed || document.hidden || options.open || document.activeElement === deviceName)
-      return stop();
-    // The automatic request must respect a desktop Stop during pairing.
-    play(true);
-  };
-  try {
-    if (!adaptive()) return prepareElement().then(ready);
-    ctx = output();
-    if (ctx.state === 'running') return ready(true);
-    const local = ctx;
-    local.onstatechange = () => {
-      if (local.state === 'running') ready(true);
-    };
-  } catch {
-    ready(false);
-  }
-}
-
-let trackPrompt;
+let wakeTimer, trackPrompt;
 function clearTrackPrompt() {
   clearTimeout(trackPrompt?.timeout);
   trackPrompt = null;
@@ -451,10 +530,10 @@ async function playTrack(peer) {
       return;
     if (error?.name !== 'NotAllowedError') return stop(audioError);
     // A phone may require a gesture on the live MediaStream itself. Keep
-    // it attached briefly so tapping Play can start it synchronously.
+    // it attached briefly so tapping Start Stream can start it synchronously.
     trackPrompt = {timeout: setTimeout(() => stop(), 8000), starting: false};
-    setAction('Play');
-    info.textContent = 'Tap Play to allow audio on this device.';
+    setAction(startLabel);
+    info.textContent = 'Tap Start Stream to try again.';
   }
 }
 
@@ -462,7 +541,7 @@ function wakeContext(local) {
   clearTimeout(wakeTimer);
   if (local !== ctx || local.state === 'running' || document.hidden) return;
   // The browser can interrupt playback on a phone call or screen lock.
-  // Try to recover in place before returning to the single Play button.
+  // Try to recover in place before returning to the Start Stream button.
   wakeTimer = setTimeout(() => {
     if (local === ctx && local.state !== 'running' && !document.hidden) stop();
   }, 1500);
@@ -480,11 +559,11 @@ function closeOutput() {
 }
 
 function stop(msg = pairToken ? pairedStatus : 'Pairing…', switching = false) {
-  autoStart = pendingPlay = false;
+  dismissStop();
+  if (!switching) cancelSwitch();
+  pendingPlay = null;
   clearTrackPrompt();
-  clearTimeout(autoplayCheck);
   clearTimeout(wakeTimer);
-  autoplayCheck = null;
   disconnectControls();
   showSlowTimers(false);
   sharing = null;
@@ -507,13 +586,13 @@ function stop(msg = pairToken ? pairedStatus : 'Pairing…', switching = false) 
   clearTimeout(timer);
   if (ws) {
     ws.onopen = ws.onclose = ws.onmessage = null;
-    ws.close();
+    if (ws !== retiring?.socket) ws.close();
     ws = null
   }
   if (pc) {
     pc.ontrack = pc.onconnectionstatechange = null;
     cancelIceGathering();
-    pc.close();
+    if (pc !== retiring?.peer) pc.close();
     pc = null
   }
   resetElement();
@@ -523,8 +602,8 @@ function stop(msg = pairToken ? pairedStatus : 'Pairing…', switching = false) 
   }
   closeOutput();
   clearFallback();
-  setAction('Play');
-  info.textContent = msg
+  setAction(startLabel);
+  info.replaceChildren(msg);
 }
 
 function selectAdaptive(reason = 'WebRTC unavailable', {detail = reason, network = false} = {}) {
@@ -544,7 +623,7 @@ function selectAdaptive(reason = 'WebRTC unavailable', {detail = reason, network
 function fallbackRTC(starting = false, reason, diagnosis) {
   if (adaptive()) return;
   attempts = 0;
-  stop('WebRTC unavailable. Select Play for Adaptive.', !document.hidden);
+  stop('WebRTC unavailable. Tap Start Stream for Adaptive.', !document.hidden);
   selectAdaptive(reason, diagnosis);
   // During setup there is no route to restore. Allow one desktop poll for
   // the old socket to retire. A resume still honours Stop on the computer.
@@ -557,10 +636,12 @@ function fallbackRTC(starting = false, reason, diagnosis) {
 function stoppedByPC(socket) {
   if (ws !== socket) return;
   attempts = 0;
-  stop('Stopped on PC. Select Play to restart.');
+  stop('Stopped on PC. Tap Start Stream to restart.');
 }
 btn.onclick = async () => {
-  if (recovery) return unpair('Reconnection cancelled. Select Play to pair again.');
+  if (linkClosed) return;
+  if (recovery || pendingPlay === 'reconnect') return unpair('Reconnection cancelled');
+  if (btn.textContent === 'Stop Stream') return askToStop();
   const prompt = trackPrompt;
   if (!prompt || prompt.starting) return play(false);
   prompt.starting = true;
@@ -576,11 +657,7 @@ btn.onclick = async () => {
 };
 
 function play(resuming, handoffRetries = 0) {
-  if (!resuming) {
-    autoStart = false;
-    if (autoplayCheck) stop();
-    attempts = 0;
-  }
+  if (!resuming) attempts = 0;
   if (ws || reconnect || pendingPlay) {
     attempts = 0;
     return stop()
@@ -588,9 +665,10 @@ function play(resuming, handoffRetries = 0) {
   requestPlaybackSession();
   if (!resuming) saveDeviceName();
   if (!adaptive()) prepareWebRTC();
-  if (!pairToken || mixerTimer) {
+  if (!pairToken) {
     if (resuming) return stop(pairingLost);
-    pendingPlay = true;
+    // Cancel can leave an initial pairing open, but must abort a fresh reconnect.
+    pendingPlay = pairSocket ? 'play' : 'reconnect';
     setAction('Cancel');
     // Unlock Web Audio in the original gesture, before waiting for the PC.
     if (adaptive()) {
@@ -605,7 +683,6 @@ function play(resuming, handoffRetries = 0) {
   }
   report.textContent = 'Measuring…';
   quality.textContent = 'Checking connection…';
-  document.querySelector('#outputHint').hidden = true;
   stats.dataset.stream = '';
   setAction('Cancel');
   info.textContent = 'Connecting…';
@@ -645,7 +722,7 @@ function play(resuming, handoffRetries = 0) {
   }
   try {
     if (!adaptive()) {
-      // If unavailable, start Web Audio in the original Play gesture.
+      // If unavailable, start Web Audio in the original tap.
       try {
         pc = createPeer()
       } catch {
@@ -666,12 +743,13 @@ function play(resuming, handoffRetries = 0) {
         player.tick(now);
         showSlowTimers(player.slowTimers(now));
         // Flush the final ACK even when a burst ends during the throttle interval.
-        acknowledge(now);
+        if (!socket.worker) pageCodecs.acknowledge(socket, player, now);
         clockRequest?.(now);
       }, 100);
       local.onstatechange = () => {
         if (player !== current) return;
         if (local.state === 'interrupted' || local.state === 'suspended') player.pause();
+        updateSpectrumVisibility();
         wakeContext(local);
       };
       timer = setTimeout(() => {
@@ -683,7 +761,7 @@ function play(resuming, handoffRetries = 0) {
     } else {
       watchPeer(pc);
     }
-    socket = ws = openSocket();
+    socket = ws = openSocket(player);
     socket.binaryType = 'arraybuffer';
     socket.onopen = async () => {
       if (ws !== socket) return;
@@ -695,7 +773,9 @@ function play(resuming, handoffRetries = 0) {
       }
       if (player && codec.value === 'music') {
         try {
-          const decoder = await loadMusic();
+          if (socket.worker && socket.format !== 'music') throw Error('Decoder unavailable');
+          const decoder = socket.worker ? null :
+              new pageCodecs.MusicDecoder(await pageCodecs.loadMusicModule());
           if (ws !== socket || socket.readyState !== 1) return;
           player.music = decoder;
           musicNote.hidden = true;
@@ -708,7 +788,7 @@ function play(resuming, handoffRetries = 0) {
       }
       socket.send(
           'listen:' + pairToken + ':' + (resuming ? 'resume:' : '') +
-          initialGain() + (player?.sync ? 'sync:' : '') + (eq.checked ? 'eq:' : '') +
+          (player?.sync ? 'sync:' : '') + (eq.checked ? 'eq:' : '') +
           (player?.video ? 'video:' : '') +
           (adaptive() ? codec.value : opus.value === 'fixed256' ? 'rtc256' : opus.value));
       if (pc) {
@@ -747,7 +827,7 @@ function play(resuming, handoffRetries = 0) {
         if (now - lastReply > 7500) return lost(socket);
         refreshMedia();
         // A throttled background tab may miss the short timer.
-        if (player && player.lastSeq !== null) socket.send('ack:' + player.lastSeq);
+        if (player && !socket.worker && player.lastSeq !== null) socket.send('ack:' + player.lastSeq);
         if (sharing && player && player.lastSeq !== null && (socket.bufferedAmount || 0) <= 4096) {
           sendReport(now, player.takeReport(now));
         }
@@ -769,11 +849,23 @@ function play(resuming, handoffRetries = 0) {
           rtcStats(pc, health, elapsed, resync)
         }
       }, 2000);
-      socket.onmessage = async e => {
+      socket.onmessage = e => {
         if (ws !== socket) return;
+        // Both received packets and decoded worker messages enter the same
+        // scheduler synchronously. Never queue one promise per audio block.
+        if (typeof e.data !== 'string') {
+          attempts = 0;
+          bytes += e.data.byteLength;
+          pcm(e.data);
+          if (timer != null && player && (!player.sync || !player.pending)) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          return;
+        }
         if (e.data === 'stopped') return stoppedByPC(socket);
-        if (typeof e.data === 'string' && e.data.startsWith('clock:')) return clockReply?.(e.data);
-        if (typeof e.data === 'string' && e.data.startsWith('bitrate:')) {
+        if (e.data.startsWith('clock:')) return clockReply?.(e.data);
+        if (e.data.startsWith('bitrate:')) {
           if (pc && health.auto && /^bitrate:(128000|256000)$/.test(e.data)) {
             health.bitrate = Number(e.data.slice(8));
             health.pendingRate = null;
@@ -781,16 +873,13 @@ function play(resuming, handoffRetries = 0) {
           }
           return;
         }
-        if (typeof e.data === 'string' && controlReply(e.data)) return;
+        if (controlReply(e.data)) return;
         if (e.data === 'ack?') {
-          if (player && player.lastSeq !== null && socket.readyState === 1) {
-            socket.send('ack:' + player.lastSeq);
-            player.acked = player.lastSeq;
-            player.ackAt = performance.now();
-          }
+          if (player && !socket.worker)
+            pageCodecs.acknowledge(socket, player, performance.now(), true);
           return;
         }
-        if (typeof e.data === 'string' && e.data.startsWith('viz:')) {
+        if (e.data.startsWith('viz:')) {
           if (pc && waitingForAudio()) return;
           spectrum(e.data);
           if (pc) return checkQuiet(pc, health, e.data, resync);
@@ -802,7 +891,7 @@ function play(resuming, handoffRetries = 0) {
                                                                 'On · PC could not save the report';
           return
         }
-        if (typeof e.data === 'string' && e.data.startsWith('pong:')) {
+        if (e.data.startsWith('pong:')) {
           const id = Number(e.data.slice(5)), sent = pendingPings.get(id);
           if (sent === undefined) return;
           pendingPings.delete(id);
@@ -817,13 +906,6 @@ function play(resuming, handoffRetries = 0) {
               (player ? ' ms RTT' : ' ms control RTT') +
               (player ? ' · ' + player.gaps + (player.gaps === 1 ? ' gap' : ' gaps') : '');
           return
-        }
-        if (typeof e.data !== 'string') {
-          attempts = 0;
-          bytes += e.data.byteLength;
-          pcm(e.data);
-          if (player && (!player.sync || !player.pending)) clearTimeout(timer);
-          return;
         }
         if (e.data.startsWith('Error')) {
           // The audio socket can report a lost pairing before the browser
@@ -840,17 +922,15 @@ function play(resuming, handoffRetries = 0) {
             return scheduleResume('Connecting…', 150, handoffRetries - 1);
           }
           if (e.data === 'Error: Device already streaming.')
-            return stop('This device is still streaming. Wait a moment and select Play again.');
+            return stop('This device is still streaming. Wait a moment and tap Start Stream again.');
           if (e.data === 'Error: Restoring PC audio.') return lost(socket);
           if (pc && e.data === 'Error: WebRTC timed out. Select Adaptive.') return timedOut();
           if (pc) return fallbackRTC(health.progressAt === null);
           return stop(e.data)
         }
-        try {
-          await answerOffer(pc, e.data, socket, health)
-        } catch {
+        return answerOffer(pc, e.data, socket, health).catch(() => {
           if (socket === ws) fallbackRTC(true, 'WebRTC negotiation failed')
-        }
+        });
       }
       if (optedIn) setSharing();
     };
@@ -864,7 +944,7 @@ function play(resuming, handoffRetries = 0) {
 document.addEventListener('visibilitychange', () => {
   refreshMedia();
   if (document.hidden && recovery) return unpair(pairingLost);
-  if (document.hidden && (autoplayCheck || trackPrompt)) return stop();
+  if (document.hidden && trackPrompt) return stop();
   if (pc && audio.srcObject) {
     if (!audio.paused) requestPlaybackSession();
     else if (!document.hidden) playTrack(pc);

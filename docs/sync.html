@@ -11,13 +11,16 @@ html {
   --ink: #252422;
   --muted: #5e5c58;
   --accent: #f58243;
-  --on-accent: black;
+  --on-accent: #242321;
+  --focus: #ad4b15;
 }
 @media (prefers-color-scheme: dark) {
-  html { --canvas: #242321; --ink: #f4eee2; --muted: #c7c4bf }
+  html { --canvas: #242321; --ink: #f4eee2; --muted: #c7c4bf; --focus: var(--accent) }
 }
-@supports (color: AccentColor) and (color: AccentColorText) {
-  html { --accent: AccentColor; --on-accent: AccentColorText }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px }
+@media (prefers-reduced-motion: no-preference) {
+  button { transition: transform 120ms ease-out, opacity 100ms ease-out }
+  button:active { transform: scale(.975); opacity: .8 }
 }
 body { background: var(--canvas); color: var(--ink); min-height: 95vh; display: grid; place-items: center; font: 16px/1.5 system-ui }
 main { width: min(90vw, 35rem); padding: 1.5rem }

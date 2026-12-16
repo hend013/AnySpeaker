@@ -8,7 +8,7 @@ All Linux downloads use the GTK executable built from the root Cargo manifest. T
 
 | Area | Where to start |
 | --- | --- |
-| Browser player | `src/player/index.html` and `style.css` define the page. `pairing.js` manages the page connection. `player.js` and `remote.js` handle playback and controls. `adaptive.js`, `playout.js` and `webrtc.js` handle playback. |
+| Browser player | `src/player/index.html` and `style.css` define the page. `pairing.js` manages the page connection. `player.js` and `remote.js` handle playback and controls. `worker.js` and `packets.js` receive and decode Adaptive audio. `adaptive.js` and `playout.js` schedule it. `webrtc.js` handles WebRTC. |
 | Shared Rust code | `src/player/mod.rs` embeds the player. `src/protocol.rs` defines commands, `src/flow.rs` handles packets and acknowledgements, and `src/report.rs` validates diagnostics. |
 | Linux desktop | `src/main.rs` selects the LAN address and starts the private server. `src/ui.rs` renders the GTK window and QR code. `src/indicator.rs` handles the tray and `packaging/linux/gnome/` contains the GNOME extension. |
 | Streaming | `src/session.rs` manages pairing and playback sockets, `src/rtc.rs` shares one UDP port across WebRTC peers, `src/session/` handles capture and diagnostics, `src/media/engine.rs` shares capture and encoders, `src/media.rs` assembles GStreamer pipelines and `src/route.rs` switches and restores the audio output. |
@@ -26,6 +26,7 @@ Install stable Rust with Clippy and rustfmt, plus Node.js 22 or newer. Start wit
 
 ```sh
 node tests/player.cjs
+node tests/worker.cjs
 node tests/playout.cjs
 ```
 
@@ -51,7 +52,7 @@ bash tests/signal.sh
 bash tests/remote.sh
 ```
 
-The media control test uses a private session bus and two mock MPRIS players. It checks partial metadata, player selection across pauses, SetPosition, stale tracks and privacy when sharing is off. The desktop integration test also sends media commands over a real WebSocket and checks that both active listeners can control playback. Changing the master volume from a phone must preserve personal levels. Idle pages cannot change the PC volume or send media commands. It checks GTK sliders against the private audio server, including mute, balance, changes from either end and restoring the last level after Stop all. It verifies that named, idle devices keep their personal levels when they resume. To catch double attenuation, the portable test measures PCM peaks on both capture paths after a phone changes the master volume.
+The media control test uses a private session bus and two mock MPRIS players. It checks partial metadata, player selection across pauses, SetPosition, stale tracks and privacy when sharing is off. The desktop integration test also sends media commands over a real WebSocket and checks that both active listeners can control playback. Check that the browser and desktop omit the volume sliders and still show playback and device controls. Check that the temporary output stays at 100% on both channels, recovers from external mute and volume edits, and preserves the original device’s volume, mute and balance after Stop. The portable test measures PCM peaks on both capture paths to detect double attenuation.
 
 To install the local GTK build, run `bash install.sh` from the repository root as your desktop user. It uses `target/release/anyspeaker` and does not start the app.
 
@@ -67,11 +68,25 @@ Run `bash tests/desktop.sh` from a graphical desktop for integration tests. It r
 
 For a local connection test, launch the desktop app with `ANYSPEAKER_TRACE_WEBRTC=1`. Standard error records when the PC creates an offer, whether the answer includes a matching UDP candidate, when the first authenticated UDP packet arrives and when secure media connects. The trace omits addresses, credentials and audio. It is off by default.
 
-Set `ANYSPEAKER_CHROME` to a Chromium-based browser executable when running `bash tests/desktop.sh` for a real WebRTC test. A restricted browser profile checks that blocked autoplay leaves the PC output alone and the page paired. A separate profile allows autoplay and opens eight players on loopback without clicking Play. Each must receive audio. All eight pages check the same mock cover and track, follow a seek and song change and clear their details after the desktop disables sharing. The first page names itself and changes the master volume. The test checks the actual output level on an isolated `pipewire-pulse` server and verifies that all eight players follow changes from the browser, PC sound settings and desktop master slider. Adjusting the first device’s personal level must leave the other seven unchanged. They must keep receiving audio while the first changes presets, stops, rejoins and gets disconnected from the PC. The test also stalls one WebRTC handshake and checks that Adaptive starts with the same pairing and audio context. A separate case requires a tap on the incoming track and checks that playback continues on the original WebRTC connection.
+Set `ANYSPEAKER_CHROME` to a Chromium-based browser executable when running `bash tests/desktop.sh` for a real WebRTC test. A restricted browser profile checks that pairing leaves the PC output alone. A separate profile allows autoplay and opens eight players on loopback. Each page must wait for **Start Stream** and then receive audio. All eight pages check the same mock cover and track, follow a seek and song change and clear their details after the desktop disables sharing. The first page names itself. The test checks that the isolated output and all streams stay at 100%. The other seven listeners must keep receiving audio while the first changes presets, stops, rejoins and gets disconnected from the PC. The test also stalls one WebRTC handshake and checks that Adaptive starts with the same pairing and audio context. A separate case requires a tap on the incoming track and checks that playback continues on the original WebRTC connection.
 
 The desktop script runs a separate test for light, dark and accent changes on a private D-Bus session. Set `ANYSPEAKER_TEST_PREVIEWS` to an existing directory to save example windows with a dummy QR code. To check the current desktop’s portal values without changing any settings, run `cargo test --release --locked -- --ignored --exact appearance::tests::live_desktop_portal --nocapture`.
 
 ### Stability and performance checks
+
+Run the Adaptive comparison with a Chromium browser and the GStreamer plugins used by `tests/signal.sh`. On Linux with Google Chrome installed, use
+
+```sh
+ANYSPEAKER_CHROME=google-chrome-stable node tests/worker-bench.cjs > /tmp/anyspeaker-worker.json
+```
+
+The benchmark opens a disposable muted profile and serves the embedded player on loopback. It compares the main-thread fallback with the Web Worker. Set `ANYSPEAKER_BASELINE_PLAYER` to a trusted earlier checkout's `src/player` directory to compare that player instead. Add `--smoke` for a short functional check.
+
+The full run alternates the order across three rounds of Video (Opus) and Music (FLAC). Each case measures about four seconds after 750 ms of warm-up, first under normal conditions and then with an 80 ms main-thread stall every 400 ms of audio. The loopback page enables cross-origin isolation for higher-resolution timing. The player works without it.
+
+The JSON includes every run and a `summary` with medians across rounds. `mainUs` is mean main-thread callback time per audio packet, including Worker message handling and excluding the artificial stall. `ackP95Ms` is the 95th percentile of the time from the sender's socket write until a cumulative receipt covers the packet. `queueMs` averages queued audio sampled after each packet. `startupMs` measures from preset selection to scheduling the first audio block, including pairing. Gap counts and empty time are totals. These measurements exclude physical speaker latency and Wi-Fi. Callback time excludes Worker CPU and audio rendering.
+
+Run `bash tests/signal.sh --bench` to measure the browser's IMA, FLAC and PCM24 decoders after the signal checks. To compare with a trusted local copy, use `bash tests/signal.sh --bench /path/to/previous/AnySpeaker`. This loads both copies' player code in Node, alternates their order and reports median process CPU time in milliseconds for each batch of packets, baseline first. It discards two warm-up runs and measures eleven more. Run on an otherwise idle machine with the same Node version. These measurements exclude network delivery, audio scheduling and speaker latency.
 
 Run `node --expose-gc tests/soak.cjs` to simulate two hours per browser clock at 44.1 and 48 kHz. An optional final argument sets hours per clock, for example `node --expose-gc tests/soak.cjs 8`. The test exercises drift, sender timestamp rollover, queue limits and buffer reuse. Simulated time lets this run in CI.
 
@@ -101,7 +116,9 @@ With `pacat` and `pw-record` installed, run `bash tests/desktop.sh --portable` t
 
 ## Artwork
 
-The [AnySpeaker wordmark](../assets/anyspeaker-wordmark.svg) uses Adwaita Sans Bold. The app renders the name as text for accessibility. The desktop and phone headers place the [transparent logo](../assets/anyspeaker-panel.svg) to its left. The device outline follows the theme and the waveform stays orange. GNOME’s top bar and Quick Settings use the ivory version. The launcher and browser tab use the [square icon](../assets/anyspeaker.svg). After editing either SVG, run `python3 tools/icons.py` before rebuilding and installing. Standard builds use the included PNGs.
+The [AnySpeaker wordmark](../assets/anyspeaker-wordmark.svg) uses Adwaita Sans Bold. The desktop and phone headers display the [transparent logo](../assets/anyspeaker-panel.svg) to the left of the wordmark, which remains accessible text. Keep the desktop spacing, typography, controls and spectrum consistent with `src/player/style.css`. Use the desktop accent for primary actions, switches, focus and the spectrum. Stop and Disconnect use the player’s warning colour.
+
+The desktop shortcuts menu item uses the same transparent logo. The device outline follows the theme and the waveform stays orange. GNOME’s top bar and Quick Settings use the ivory version. The launcher and browser tab use the [square icon](../assets/anyspeaker.svg). After editing either SVG, run `python3 tools/icons.py` before rebuilding and installing. Standard builds use the included PNGs.
 
 ## Pull requests
 

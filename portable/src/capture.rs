@@ -5,9 +5,9 @@ use std::{
         Arc, Mutex, Weak,
     },
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Options {
@@ -71,10 +71,32 @@ struct Source {
     worker: Option<thread::JoinHandle<Result<()>>>,
 }
 
+// A receiver keeps the recorder's broadcast channel alive between listeners.
+// The replacement subscribes at the live edge, never to this queued audio.
+pub struct Subscription {
+    source: Arc<Source>,
+    rx: broadcast::Receiver<Arc<Block>>,
+}
+
+impl Subscription {
+    fn join(source: Arc<Source>) -> Option<Self> {
+        let rx = source.input.upgrade()?.subscribe();
+        Some(Self { source, rx })
+    }
+
+    pub fn release(self) -> Result<()> {
+        if let Some(mut last) = Arc::into_inner(self.source) {
+            last.finish()?;
+        }
+        Ok(())
+    }
+}
+
 impl Source {
     fn finish(&mut self) -> Result<()> {
         if let Some(worker) = self.worker.take() {
             self.stop.store(true, Ordering::Release);
+            worker.thread().unpark();
             return worker.join().map_err(|_| "Recorder stopped")?;
         }
         Ok(())
@@ -88,22 +110,26 @@ impl Drop for Source {
 }
 
 impl Engine {
+    // A preset switch can borrow a live route but must never create one.
+    pub fn hold(&self) -> Option<Subscription> {
+        Subscription::join(self.0.lock().unwrap().upgrade()?)
+    }
+
     // Capture settings cannot change until the last listener exits.
     pub fn run(
         &self,
         recorder: Recorder,
         mut pipeline: Pipeline,
-        stop: &AtomicBool,
+        mut stop: oneshot::Receiver<()>,
         options: Options,
     ) -> Result<()> {
-        if stop.load(Ordering::Acquire) {
+        if stop.try_recv() != Err(oneshot::error::TryRecvError::Empty) {
             return Ok(());
         }
-        let (source, mut rx) = {
+        let mut subscription = {
             let mut registry = self.0.lock().unwrap();
             if let Some(active) = registry.upgrade() {
-                let tx = active.input.upgrade().ok_or("Capture ended")?;
-                (active, tx.subscribe())
+                Subscription::join(active).ok_or("Capture ended")?
             } else {
                 let (tx, rx) = broadcast::channel(BACKLOG);
                 let input = tx.downgrade();
@@ -123,18 +149,17 @@ impl Engine {
                     worker: Some(worker),
                 });
                 *registry = Arc::downgrade(&active);
-                (active, rx)
+                Subscription { source: active, rx }
             }
         };
         // Encoding stays on this listener's blocking worker. A stalled
         // codec cannot slow the recorder or any other listener.
         let result = tokio::runtime::Handle::current().block_on(async {
-            let mut tick = tokio::time::interval(Duration::from_millis(25));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            while !stop.load(Ordering::Acquire) {
+            loop {
                 tokio::select! {
-                    _ = tick.tick() => continue,
-                    block = rx.recv() => match block {
+                    biased;
+                    _ = &mut stop => break,
+                    block = subscription.rx.recv() => match block {
                         Ok(block) => pipeline.push(&block.samples, 2, 48_000, block.captured)?,
                         Err(broadcast::error::RecvError::Lagged(n)) => pipeline.missed(n),
                         Err(broadcast::error::RecvError::Closed) => return Err("Capture ended".into()),
@@ -144,10 +169,22 @@ impl Engine {
             Ok(())
         });
         // Wait for the last output to be restored before signalling idle.
-        if let Some(mut last) = Arc::into_inner(source) {
-            last.finish()?;
-        }
+        subscription.release()?;
         result
+    }
+}
+
+// Wake the recorder on EOF, read failure or panic. A notification can arrive
+// before JoinHandle::is_finished() becomes true, so publish our own flag.
+struct ReaderDone<'a> {
+    done: &'a AtomicBool,
+    recorder: thread::Thread,
+}
+
+impl Drop for ReaderDone<'_> {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Release);
+        self.recorder.unpark();
     }
 }
 
@@ -191,8 +228,14 @@ pub fn run(mut input: Input, stop: &AtomicBool, options: Options) -> Result<()> 
         .spawn()
         .map_err(|e| format!("Could not start {} capture: {e}", options.name()))?;
     let mut audio = child.stdout.take().unwrap();
+    let done = AtomicBool::new(false);
     let result = std::thread::scope(|scope| {
+        let notify = ReaderDone {
+            done: &done,
+            recorder: thread::current(),
+        };
         let worker = scope.spawn(move || -> Result<()> {
+            let _notify = notify;
             let mut bytes = [0u8; 480 * 8];
             loop {
                 audio.read_exact(&mut bytes).map_err(|e| e.to_string())?;
@@ -202,8 +245,8 @@ pub fn run(mut input: Input, stop: &AtomicBool, options: Options) -> Result<()> 
                 input.push(samples)?;
             }
         });
-        while !stop.load(Ordering::Acquire) && !worker.is_finished() {
-            std::thread::sleep(Duration::from_millis(15));
+        while !stop.load(Ordering::Acquire) && !done.load(Ordering::Acquire) {
+            thread::park();
         }
         let _ = child.kill();
         let _ = child.wait();

@@ -329,8 +329,7 @@ function waitingForAudio() {
 function showRTCStatus() {
   if (waitingForAudio()) return;
   if (audio.srcObject && !audio.paused) closeOutput();
-  const message = streamStatus();
-  if (info.textContent !== message) info.textContent = message;
+  showStreamStatus();
 }
 
 function monitorRTC(peer) {
@@ -376,6 +375,7 @@ function monitorRTC(peer) {
       else
         recoverRTC(peer);
     } else if (peer.connectionState === 'disconnected' && health.progressAt !== null) {
+      updateSpectrumVisibility();
       clearTimeout(disconnectTimer);
       if (!trackPrompt) info.textContent = 'WebRTC interrupted…';
       disconnectTimer = setTimeout(() => {

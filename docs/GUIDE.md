@@ -5,11 +5,12 @@
 Run AnySpeaker on your **Linux computer**. Listen on a phone, tablet or another device with speakers and a web browser.
 
 1. Connect both devices to the same trusted local network over Wi-Fi or Ethernet. Open AnySpeaker on the computer playing the audio.
-2. Scan the private QR code on your phone and open the link in a browser. The page pairs and tries to start playing automatically. Tap **Play** if prompted. You can name the device on the pairing page or in **Settings** while listening.
-3. To add another listener, select **Add device** on the computer and scan the code again on the new device. Up to eight browser pages can pair and stream at once. Each open page uses one slot, even when idle.
-4. Select **Stop Stream** to leave playback. Tap **Play** to rejoin without scanning again. Keep the page open for [automatic reconnection](#reconnecting-after-a-wi-fi-change). If the desktop app is still open, **Play** can pair a disconnected page again. Restarting the desktop app creates a new private link.
+2. Scan the private QR code on your phone and open the link in a browser. When you see **Paired successfully**, check the computer name. You can edit **Device name** and tap **Test speaker** before listening.
+3. Tap **Start Stream** to hear the computer’s audio. Playback presets and **Speaker EQ** appear when the stream starts.
+4. To add another listener, select **Add device** on the computer. Scan the code and tap **Start Stream** on the new device. Up to eight browser pages can pair and stream at once. Each paired page uses one slot, even when idle.
+5. Tap **Stop Stream**, then choose **Stop and stay paired** or **Stop and disconnect**. Tap **Start Stream** if you stayed paired, or **Reconnect and Resume** if you disconnected. Restarting the desktop app creates a new private link.
 
-The QR code and **Copy private link** both include the full `http://` address. If a scanner opens a search instead of the player, paste the complete private link into the browser’s address bar.
+The QR code and **Copy Share Link** both include the full `http://` address. If a scanner opens a search instead of the player, paste the complete private link into the browser’s address bar. Opening the link leaves audio on its current output until you tap **Start Stream**. Keep the tab open to use the same pairing.
 
 The computer shows how many devices are paired and streaming. It restores the previous audio output when the last stream ends. Each device buffers independently by default. For nearby speakers, try [Sync devices](#sync-devices). More listeners use more Wi-Fi bandwidth and processing power. Joining a session leaves the other listeners’ quality settings unchanged.
 
@@ -19,23 +20,24 @@ If pairing fails, see [Connecting a device](FIREWALL.md). For dropouts, start wi
 
 ### Control playback from your phone
 
-When the stream connects, the controls appear under the waveform.
+The **Media Player Controls** bar appears when you can play, pause, skip or seek through media on your computer. It stays visible when you pause a track you can resume. If playback stops or no controls are available, the entire bar disappears. Other computer audio keeps streaming. Shared artwork and track details appear in **Now playing** at the top of the page.
 
 - **Previous**, **Play/Pause** and **Next** control the media player on your computer. Pausing leaves the stream connected, so other PC sounds can still come through. The central button follows changes you make on the computer.
-- Tap **−** or **+** on screen to adjust the PC’s **Master volume** for everyone in steps of five percentage points. Drag the slider for finer control. To adjust just your phone, use its **physical volume buttons**.
-- **Stop Stream** ends just your stream. The page stays paired while it is connected. Other listeners keep hearing the audio and the media app keeps its current playback state.
+- Use your phone’s physical volume buttons to adjust how loud it sounds.
+- **Stop Stream** asks for confirmation. **Stop and stay paired** keeps your device name. **Stop and disconnect** clears the name and frees your device slot. Either choice stops only your stream. **Cancel** leaves playback running.
 
-The media buttons work with Linux apps that expose [MPRIS controls](https://specifications.freedesktop.org/mpris/latest/Player_Interface.html). Start a track on the computer if the buttons are unavailable. AnySpeaker prefers a player that is already playing. If several are playing, pause the others to select the one you want. Some apps disable skipping for live streams or when there is no next track. Master volume and **Stop Stream** work independently of these controls.
+The media buttons work with Linux apps that expose [MPRIS controls](https://specifications.freedesktop.org/mpris/latest/Player_Interface.html). Start a track on the computer if the buttons are unavailable. AnySpeaker prefers a player that is already playing. If several are playing, pause the others to select the one you want. Some apps disable skipping for live streams or when there is no next track. **Stop Stream** works independently of these controls.
 
-Everyone streaming can control the same media app. Pausing or skipping a track affects everyone. EQ, playback presets and diagnostic sharing apply only to your own stream. An idle page cannot change the master volume or send media commands. Keep the QR code and link private.
+Everyone streaming can control the same media app. Pausing or skipping a track affects everyone. EQ, playback presets and diagnostic sharing apply only to your own stream. An idle page cannot send media commands. Keep the QR code and link private.
 
 ### Share now playing information
 
 **Share now playing information** is on each time AnySpeaker starts. You can turn it off under **Settings → Privacy** on your computer before connecting a device or while listening.
 
-- Everyone streaming sees available song or video details, including the title, artist, album, artwork, source application and playing or paused state. The display updates as the track changes. The visualiser stays beneath the artwork and works on its own when details are unavailable.
+- Everyone streaming sees available song or video details, including the title, artist, album, artwork, source application and playing or paused state. Long lines scroll in one direction and repeat unless you use reduced motion. Tap **Show more** to read the full details without scrolling text. **Show less** returns to the compact view. Each new track starts in the compact view.
+- During playback, **Playing from** shows the computer name beside the live waveform. The waveform works even when track details are unavailable.
 - The progress bar shows elapsed time and total duration when available. Drag or tap the bar to seek for **everyone**. The bar is read-only if the player cannot seek or does not identify the track. Live streams may have no duration.
-- Switching sharing off clears the details and artwork and disables seeking. **Stop Stream** clears them on that device. An idle paired page receives no now-playing details. Media buttons and master volume still work while streaming.
+- Switching sharing off clears the details and artwork and disables seeking. Confirming either stop option clears them on that device. An idle paired page receives no now-playing details. Media buttons still work while streaming.
 
 **Check what you are sharing.** A browser can expose the title of a video, even when you are only listening to its audio. These details travel over the same local, unencrypted connection as the player controls. Use a trusted network. AnySpeaker keeps the details in memory and omits them from diagnostics.
 
@@ -43,33 +45,33 @@ The PC reads available PNG or JPEG artwork and sends a small preview to listener
 
 ### Listen with the screen locked
 
-Open the QR link in a regular Safari tab on iPhone or Chrome tab on Android. Start with **Auto** and tap **Play** if prompted. Wait until you hear audio, then lock the phone. Leave the tab open.
+Open the QR link in a regular Safari tab on iPhone or Chrome tab on Android. Tap **Start Stream**. Wait until you hear audio, then lock the phone. Leave the tab open.
 
 On supported phones, the lock screen can show the track title, artist, album and artwork. If the track has no cover, the AnySpeaker icon takes its place. With sharing off or no track available, the player uses the AnySpeaker name and icon. **Anyone who can see your lock screen may see song or video titles.** Turn off **Settings → Privacy → Share now playing information** on the computer to hide them on all listeners.
 
 On iPhone, Safari manages background playback. AnySpeaker supplies the track details and artwork. Use the buttons in the browser to control the computer. In Chrome on Android, lock-screen controls can also change the track or pause it for everyone. If the PC player cannot pause, the Android pause button stops just your stream.
 
-Your phone decides whether to show the controls and how long the browser can run in the background. If the audio cuts out, unlock the phone, return to the tab and tap **Play** if needed. Keep the page visible if interruptions continue.
+Your phone decides whether to show the controls and how long the browser can run in the background. If the audio cuts out, unlock the phone, return to the tab and tap **Start Stream** if needed. Keep the page visible if interruptions continue.
 
 ### Manage device volume
 
-After pairing, the computer shows the mixer in place of the QR code. Each row shows whether a device is paired or streaming. AnySpeaker fills in **Device name** on each page with a unique numbered name, such as **Device 2**, that matches the mixer. Edit the name on the pairing page or in **Settings** while listening. Clear the field to restore the original numbered name.
+After pairing, the computer shows **Connected devices** in place of the QR code. Each row shows whether a device is paired or streaming. AnySpeaker fills in **Device name** on each page with a unique numbered name, such as **Device 2**, that matches the device list. Edit the name on the pairing page or in **Settings** while listening. Clear the field to restore the original numbered name.
 
-- **Master volume** controls the PC’s current output for everyone. Any listener with an active stream can change it from the browser. Changes from the desktop slider, PC volume keys or system sound settings appear on every player. Muting the PC silences all streams and shows 0%. Raise the master volume to unmute.
-- **Device volume** starts at 100% for each new pairing. On the computer, move the slider beside a device in **Connected devices** to adjust just that listener, even while the device is idle. Changing the master volume preserves each device’s setting.
-- **Phone volume** stays under the listener’s control. The phone’s physical buttons work independently of both sliders.
+The **AnySpeaker** output stays at **100% and unmuted** while streaming, even if your PC speakers were quiet or muted. If you use the PC volume keys or system sound settings to change the AnySpeaker output, it returns to 100% and unmutes. The source app’s own volume still affects the audio it sends.
 
-When streaming starts, AnySpeaker copies the PC output’s volume and mute setting. When the last stream stops, the original output takes over at the latest level. AnySpeaker respects a different output you select during playback. With all streams stopped, the desktop master slider controls the PC speakers or headphones directly.
+Use the volume buttons on each phone or tablet to adjust it independently.
 
-If the PC is set above 100%, AnySpeaker shows the amplified level. The desktop and browser master sliders can set values up to 100%. At personal volume 100%, each device receives the full signal from the PC mixer. At 0%, that stream stays connected and silent.
+When the last listener stops, audio returns to your previous output with its volume, balance and mute settings intact. If you chose another output during playback, AnySpeaker respects that choice.
 
-Names and personal levels survive **Stop Stream**, **Stop all**, preset changes and a successful automatic reconnection. Closing or reloading the page starts a new pairing next time. The name travels over the local connection to the PC. AnySpeaker keeps it in memory and leaves it out of diagnostics.
+Device names survive **Stop and stay paired**, **Stop all**, preset changes and a successful [automatic reconnection](#reconnecting-after-a-wi-fi-change). Closing or reloading the page starts a new pairing next time. The name travels over the local connection to the PC. AnySpeaker keeps it in memory and leaves it out of diagnostics.
 
 ### Appearance
 
 The desktop app follows your Linux light or dark style and accent colour. Changes apply to buttons, settings and the waveform while you listen. Text and thin lines use a contrasting shade when needed. The QR code stays black on white for scanning.
 
-Each browser follows its own light or dark mode. If the browser supports system accent colours, it chooses the accent. Some browsers use a fixed colour for privacy. Browsers without this support use the computer’s accent, including changes made while the page stays paired. If neither device supplies an accent, AnySpeaker uses burnt orange.
+The browser player uses your PC’s light or dark mode and accent colour as soon as the page opens. If you change either setting in GNOME, paired pages update without interrupting playback. The logo keeps its orange waveform. The player respects your phone or tablet’s reduced motion and high contrast settings.
+
+To check the stream format (48 kHz stereo), open **Settings → Advanced playback** on the phone.
 
 ### Desktop shortcuts
 
@@ -112,13 +114,13 @@ Open **Settings → Set up firewall…** to check whether the player page has be
 
 If pairing is blocked, select TCP 8090 for the player page and Adaptive audio. If the page already opens but WebRTC stalls, select only UDP 8090. Choose **Allow access**, approve the desktop prompt and save the undo commands. Existing streams keep their current connection. To retry WebRTC, select **Auto** again on the phone. For TCP alone, choose **Video**.
 
-**Request Wi-Fi priority** starts on. Stop playback to change it. Capture and priority choices reset when you quit. See [Desktop network readings](#desktop-network-readings).
+**Settings → Network → Request Wi-Fi priority** starts on. Stop playback to change it. Capture and priority choices reset when you quit. See [Desktop network readings](#desktop-network-readings).
 
 ### Stream one application
 
 1. Start audio in the app you want to hear and stop any current AnySpeaker streams.
 2. On the computer, open **Settings → Advanced capture → Audio source**. Select the app and choose **Apply**.
-3. Select **Play** on the phone. Other apps keep playing on their existing outputs. While streaming, the master volume controls the selected audio for all listeners.
+3. Select **Start Stream** on the phone. Other apps keep playing on their existing outputs. AnySpeaker keeps its own output at 100% while the PC’s volume keys continue to control the local output.
 
 The picker groups streams by application name, ID and program. Multiple tabs from one browser can belong to the same app. Playback follows matching streams when the app reopens. If the app has no active stream at startup, start audio in it before trying again. AnySpeaker will keep other audio local. Media keys and optional now-playing information still follow the desktop media player.
 
@@ -130,11 +132,13 @@ Turn on **Low power mode** under **Settings → Advanced capture** at any time. 
 
 ### Connected devices
 
-After the first page pairs, **Connected devices** appears below the master volume on the PC. If the QR code is open, choose **Hide QR code** to return to the list. Each browser page has its own device number, [volume slider](#manage-device-volume) and status (**Paired** or **Streaming**). The PC also shows the local IP address when available. If two pages have the same name or address, use their device numbers to tell them apart.
+After the first page pairs, **Connected devices** appears on the PC. If the QR code is open, choose **Hide QR code** to return to the list. Each browser page has its own device number and status (**Paired** or **Streaming**). The PC also shows the local IP address when available. If two pages have the same name or address, use their device numbers to tell them apart.
 
 Click **Disconnect** beside a device to end its pairing and any active stream. This frees its slot and leaves other devices playing. The computer restores its previous audio output when the last stream ends. **Stop** and **Stop all** keep pages paired.
 
-The disconnected page can select **Play** to pair again with the same link. To invalidate the link for everyone, close AnySpeaker and reopen it for a new QR code.
+After **Disconnect** on the computer or **Stop and disconnect** on your device, tap **Reconnect and Resume** to pair again using the same link. The page keeps your playback preset and speaker EQ while disconnected. If all device slots are in use, disconnect an unused device or close another player tab, then try again.
+
+**Connection closed** means this page can no longer reconnect. Open AnySpeaker on the computer named on the screen and scan the QR code again. If the code is hidden, select **Add device**. Quitting the desktop app invalidates the link for everyone. Reopening it creates a new QR code.
 
 ### Updates and removal
 
@@ -212,13 +216,13 @@ If the app fails to start, run the matching command in a terminal. It checks the
 
 ### Stopping a stream from the desktop
 
-Click **Stop** in the desktop window for one stream or **Stop all** for multiple streams. All Linux versions restore your previous output. The window stays open and the private link still works. Select **Play** in the browser to resume without scanning the QR code again.
+Click **Stop** in the desktop window for one stream or **Stop all** for multiple streams. All Linux versions restore your previous output. The window stays open and the private link still works. Select **Start Stream** in the browser to resume without scanning the QR code again.
 
 Use **−** to minimise the desktop window while audio keeps playing. The desktop pauses its animation until the window is restored. The browser can still display the spectrum. Use **×** in the title bar to stop any active stream and exit the app.
 
 ## Choosing playback settings
 
-Choose a preset on the pairing page or switch while listening. When you switch during playback, the player reconnects automatically after a short pause. If you’re the only listener, audio may briefly return to your computer. Tap **Cancel** to stop the switch. Presets leave your speaker EQ and diagnostics choices alone.
+The paired page lets you test the speaker before you tap **Start Stream**. Playback presets and **Speaker EQ** appear when you start listening. Your phone may pause briefly when you switch presets. AnySpeaker keeps the audio off your PC speakers for up to five seconds while the new preset connects. If you’re the only listener and the switch times out, AnySpeaker restores your previous output. Tap **Cancel** to stop the switch and restore that output immediately. Presets leave your speaker EQ and diagnostics choices alone.
 
 | Preset | When to choose it | Settings |
 | --- | --- | --- |
@@ -227,15 +231,15 @@ Choose a preset on the pairing page or switch while listening. When you switch d
 | **Music** | You want lossless stereo and have a strong Wi-Fi signal. | Adaptive · 16-bit FLAC · Balanced (125 ms) |
 | **Smooth** | Audio cuts out and you can accept a little more delay. | Adaptive · Opus at 192 kbps · Smooth (190 ms) |
 
-Open **Settings** on the phone to choose what appears below the computer name.
+The player hides readings below the spectrum by default. In **Settings**, turn on **Show connection quality** to see them. Turning it off hides both the rating and the playback stats.
 
 - **Show connection quality** gives a recent Good, Fair or Weak rating with a timing or packet-loss reading. It considers delays, gaps and skipped audio on Adaptive, and jitter, loss, discarded packets and round trip time on WebRTC. If receiver statistics are unavailable, it uses the control connection’s round trip time. The rating reflects playback conditions, including browser delays.
-- **Show playback stats** displays the current WebRTC bitrate target or measured Adaptive data rate, network round trip time and, for Adaptive, queued audio and gaps.
+- **Show playback stats** appears under **Show connection quality**. It shows the WebRTC bitrate target or measured Adaptive data rate, network round trip time and, for Adaptive, queued audio and gaps. Turn it off to keep just the rating and its brief explanation.
 - **Low power mode** slows the spectrum to about four updates per second on this device. It leaves audio quality unchanged.
 
-These three switches start off. The browser remembers them for this address when local storage is available. They work independently of diagnostic sharing.
+Connection quality and low power mode start off. Enabling connection quality includes playback stats by default. The browser remembers your choices for this address when local storage is available. These switches work independently of diagnostic sharing.
 
-All packages start with PulseAudio or PipeWire’s PulseAudio compatibility layer. To try direct capture on a PipeWire desktop with the ZIP or AppImage, stop playback and tick **Settings → Advanced capture → Direct PipeWire capture** on the computer. Untick it to switch back. Changes apply the next time you select **Play**. In Flatpak this option stays disabled because the sandbox exposes only the PulseAudio socket.
+All packages start with PulseAudio or PipeWire’s PulseAudio compatibility layer. To try direct capture on a PipeWire desktop with the ZIP or AppImage, stop playback and tick **Settings → Advanced capture → Direct PipeWire capture** on the computer. Untick it to switch back. Changes apply the next time you select **Start Stream**. In Flatpak this option stays disabled because the sandbox exposes only the PulseAudio socket.
 
 Both WebRTC and Adaptive request a media playback session where the browser supports it. See [Listen with the screen locked](#listen-with-the-screen-locked) for background playback and lock-screen controls.
 
@@ -247,7 +251,7 @@ The page and WebSocket use the existing TCP port 8090. WebRTC uses UDP 8090 on t
 
 Keep the player visible if Wi-Fi drops. While streaming, the browser can retry a lost pairing for up to 20 seconds using a one-time ticket kept in memory. Your phone still needs to reach the same computer at the original address. The ticket expires 30 seconds after the PC detects a connection loss. It releases the audio output when the last stream ends.
 
-Tap **Cancel** to stop retrying. A desktop stop or disconnect also prevents automatic playback. If recovery fails, tap **Play**. Scan the latest QR code if the address changed or the computer restarted AnySpeaker.
+Tap **Cancel** to stop retrying. A desktop stop or disconnect also prevents automatic playback. If automatic recovery times out or the ticket expires, tap **Reconnect and Resume** once Wi-Fi is back. If the page shows **Connection closed**, open AnySpeaker on the computer and scan the QR code again.
 
 ### Sync devices
 
@@ -265,7 +269,7 @@ For a quick check, open [the sync test](sync.html) on the PC while streaming. Cl
 
 ### Audio quality
 
-On the phone, open **Settings → Advanced playback**. Under **Connection**, choose **WebRTC · Opus** to adjust **Audio quality**, or **Adaptive** to set **Audio format** and **Buffer**. If your choices differ from all four presets, the player shows **Custom playback** when idle. Changing these settings while listening automatically restarts playback. All modes use stereo at 48 kHz. The data rates below exclude network overhead.
+On the phone, open **Settings → Advanced playback**. Under **Connection**, choose **WebRTC · Opus** to adjust **Audio quality**, or **Adaptive** to set **Audio format** and **Buffer**. If your choices differ from all four presets, no preset is selected during playback. Changing these settings while listening automatically restarts playback. All modes use stereo at 48 kHz. The data rates below exclude network overhead.
 
 | Connection | Audio | Data rate | When to use it |
 | --- | --- | ---: | --- |
@@ -296,19 +300,19 @@ Smooth looks for two separate delivery delays of at least 40 ms above the expect
 
 The target describes queued audio. Total speaker delay also includes capture, transmission and device latency. Video sync uses output blocks of up to 512 frames and a 64 KiB stereo input buffer. Depth varies by the packet and rendering cadence. If adding a packet would push the queue past 125 ms, the player clears the backlog. The other presets use 1,024-frame output blocks and a 1 MiB input buffer.
 
-After an isolated delay, Fast and Balanced hold their raised target for 10 seconds and Smooth for 25 seconds. Similar delays within 30 seconds extend the hold to 30 seconds after the latest one. As delivery settles, the target falls by up to 10 ms per second. This lets the player recover from a single stall faster while retaining a reserve through repeated delays. A pause where capture produces no samples can still cause a gap. The player discounts missing capture time when choosing the next target. If those samples arrive in a burst, the player adapts to the burst. Select **Stop Stream** and then **Play** to start with a fresh target.
+After an isolated delay, Fast and Balanced hold their raised target for 10 seconds and Smooth for 25 seconds. Similar delays within 30 seconds extend the hold to 30 seconds after the latest one. As delivery settles, the target falls by up to 10 ms per second. This lets the player recover from a single stall faster while retaining a reserve through repeated delays. A pause where capture produces no samples can still cause a gap. The player discounts missing capture time when choosing the next target. If those samples arrive in a burst, the player adapts to the burst. Select **Stop Stream** → **Stop and stay paired**, then **Start Stream** to start with a fresh target.
 
 ### WebRTC playback and recovery
 
 **Auto** starts at 256 kbps. A severe burst of loss, jitter or discarded packets can lower the target to 128 kbps. Milder problems must persist for two readings. After six clear readings, normally about 12 seconds, the player requests 256 kbps again. These changes happen during playback and only affect this device. A hidden page or a very late timer pauses bitrate decisions. Selecting a fixed bitrate disables automatic changes.
 
-While WebRTC connects, the first listener leaves the PC speakers playing. AnySpeaker waits for the secure media connection before switching the output and starting the visualiser. The PC encodes fresh stereo Opus at 48 kHz with 480 sample frames per packet. The selected bitrate is a target and can vary with the music. The default capture source requests short intervals so listeners can share the same recording even when they choose different presets. No system audio settings are changed permanently.
+When the first listener starts playback with WebRTC, the PC speakers keep playing until the secure media connection is ready. AnySpeaker then switches the output and starts the visualiser. Switching to WebRTC during playback keeps the existing output while it connects. The PC encodes fresh stereo Opus at 48 kHz with 480 sample frames per packet. The selected bitrate is a target and can vary with the music. The default capture source requests short intervals so listeners can share the same recording even when they choose different presets. No system audio settings are changed permanently.
 
 Where the browser supports [jitterBufferTarget](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpReceiver/jitterBufferTarget), the player requests one 10 ms frame of buffering to start. It checks for packet loss, discarded packets, at least 480 concealed samples after excluding reported silent concealment, or jitter above the current request. If the browser is already targeting at least another frame of buffering, the app leaves that extra margin to the browser. Otherwise, it increases the request by 10 ms up to 40 ms when needed. After two readings without a need for extra buffering, the app steps down by 10 ms. The browser chooses the actual delay. Other receivers keep their own buffering policy. The Adaptive buffer selector appears only in Adaptive mode.
 
 WebRTC listeners share one UDP socket on the computer. Each browser negotiates its own encrypted audio connection and can use any of the three Opus bitrates. The browser and PC exchange local connection candidates directly. The app uses no external signalling or relay service. A firewall or browser restriction can prevent the media connection. If WebRTC fails or takes more than 1.8 seconds from the playback request, a visible player switches to Adaptive automatically. The page stays paired and continues to show **Connecting…** during the switch. You can check the active connection in **Settings → Advanced playback**. After a timeout, the message there identifies which step stalled. **Show playback stats** also labels the current stream WebRTC or Adaptive.
 
-After a connection succeeds, a disconnection gets four seconds to resolve. A sustained disconnection, a failed connection or six seconds without incoming packets can trigger recovery. The player tries up to two reconnects before switching to Adaptive. It keeps the selected Adaptive audio and buffer settings, EQ and diagnostic sharing choice. If you’re the only listener, audio may briefly return to the PC while the new stream connects. **Stop Stream** and **Cancel** end recovery.
+After a connection succeeds, a disconnection gets four seconds to resolve. A sustained disconnection, a failed connection or six seconds without incoming packets can trigger recovery. The player tries up to two reconnects before switching to Adaptive. It keeps the selected Adaptive audio and buffer settings, EQ and diagnostic sharing choice. If you’re the only listener, audio may briefly return to the PC while the new stream connects. Confirm either stop option during playback or tap **Cancel** during a retry to end recovery.
 
 A long network stall can leave the sound behind the picture even after delivery recovers. The browser may also raise its own target during a stall. When network timing settles, the player can catch up after one reading of at least 500 ms of actual buffering, or two consecutive readings of at least 250 ms. It uses the measured delay even if the browser has raised its target to match.
 
@@ -316,9 +320,9 @@ When the desktop visualiser goes from active to silent, the player checks for a 
 
 Recovery reconnects the media on the same private socket, skipping old audio. This can cause a brief pause. The desktop keeps the same output and listener during recovery. Automatic resync requires active playback, a visible page and receiver statistics. It is limited to once per minute per connection. The regular recovery and fallback rules still apply if setup fails.
 
-If you see **Tap Play to allow audio on this device** after starting WebRTC, tap **Play** again. The player keeps the stream ready for eight seconds so your tap can start the incoming audio directly. If you wait longer, the stream stops and the page stays paired.
+If the browser blocks incoming audio after WebRTC connects, the player prompts you to tap **Start Stream** again. It keeps the stream ready for eight seconds so your tap can start the incoming audio directly. If you wait longer, the stream stops and the page stays paired.
 
-When you return to the player after an interruption, AnySpeaker tries to restore sound. If the browser needs your permission, tap **Play**. You stay paired as long as the connection is open. Returning to a stopped stream never restarts it automatically.
+When you return to the player after an interruption, AnySpeaker tries to restore sound. If the browser needs your permission, tap **Start Stream**. You stay paired as long as the connection is open. Returning to a stopped stream never restarts it automatically.
 
 ## Desktop network readings
 
@@ -328,7 +332,7 @@ The PC samples its active audio socket approximately every 50 ms. A brief queue 
 
 ## Optional diagnostic reports
 
-In the browser, open **Settings → Playback diagnostics** and turn on **Send diagnostics to this PC**. It starts off on every new page. You can change it before or during playback without interrupting audio. Your choice lasts for this page, including Stop Stream, Play and automatic reconnects. Turning it off immediately stops new reports. The on-screen measurements still work.
+In the browser, open **Settings → Playback diagnostics** and turn on **Send diagnostics to this PC**. It starts off on every new page. You can change it before or during playback without interrupting audio. Your choice lasts for this page, even when you stop and restart the stream or reconnect automatically. Turning it off immediately stops new reports. The on-screen measurements still work.
 
 The player sends a small report about every two seconds during playback over the existing private WebSocket. It confirms when the PC saves a report. If you opt in partway through playback, reporting starts with fresh counters. No audio samples, names, device identifiers, addresses or pairing links are saved in the reports. There is no external reporting service. As with the player itself, use trusted Wi-Fi because the connection is unencrypted.
 
@@ -358,7 +362,8 @@ Open **Settings → Playback diagnostics** in the browser. These measurements co
 
 - **PC capture** measures the longest interval between audio packets from the desktop capture worker. A long interval here can reflect capture, scheduling or backpressure. If both capture methods are available, stop playback and change **Direct PipeWire capture** under **Advanced capture**. Keep the player settings the same for both tests.
 - **PC dispatch** measures how long packets waited for the desktop main loop before being passed to the WebSocket.
-- **Browser** measures the longest interval between browser audio message callbacks. Large intervals here with short PC intervals point to network delivery or browser scheduling. Browser timer delays and interruptions give additional context. These are independent maxima and may occur at different times.
+- **Web Worker** means the browser receives and decodes Adaptive audio on a separate thread. **Longest wait for page** measures how long a decoded block waited for the page to handle it. A long wait can point to a busy page even when the computer receives prompt acknowledgements. This reading stays on the device. **Main thread** means the page is handling reception and decoding itself.
+- **Browser** measures the longest interval between audio messages reaching the page. Large intervals here with short PC intervals point to network delivery or browser scheduling. Browser timer delays and interruptions give additional context. These are independent maxima and may occur at different times.
 - **Scheduled** shows how much audio the browser had scheduled after the previous packet. The prior queue can be slightly larger because it includes samples waiting for the next output block. **Timer ticks** counts how many callbacks ran between audio packets. A positive count means the page was still running during part of the wait. Zero ticks alone cannot identify the cause. The event also records whether the page was hidden and whether timers were running late when the gap was detected.
 - **Underruns** count times the player exhausted scheduled audio. Empty time estimates the total duration before playback resumed. Stale audio removed counts old content abandoned on interruptions and excessive backlogs. None of these values measures Wi-Fi packet loss. RTT is the round trip time for the control message.
 - **WebRTC diagnostics** show the receiver’s recent loss percentage and buffer delay. Late arrivals can reduce the cumulative lost packet count. The displayed percentage has a floor of zero. Buffer delay and browser target use changes in the [WebRTC delay counters](https://www.w3.org/TR/webrtc-stats/#dom-rtcinboundrtpstreamstats-jitterbufferdelay) divided by the samples emitted during that interval. The [minimum buffer estimate](https://www.w3.org/TR/webrtc-stats/#dom-rtcinboundrtpstreamstats-jitterbufferminimumdelay) reflects how much buffering the browser considers necessary given the network conditions. Compare it with the measured delay and the app’s request. A long PC packet interval points to capture, encoding or scheduling on the desktop. Regular PC intervals alongside discarded packets or concealment in the browser point to delays further along the path. The media path and control socket can have different round trip times. Speaker output adds further delay.

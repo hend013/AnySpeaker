@@ -137,6 +137,107 @@ async fn create(capture: capture::Recorder) -> (Control, String) {
     (control, link)
 }
 
+async fn switching(control: &Control) {
+    timeout(Duration::from_secs(2), async {
+        while !control.sessions.lock().unwrap().listeners.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let snapshot = control.snapshot();
+    assert_eq!((snapshot.streaming, snapshot.connecting), (0, 1));
+    assert!(snapshot.playing.is_some());
+    assert!(!control.configure(Preferences::default()));
+}
+
+async fn switch(page: &mut Client) {
+    page.send(Msg::Text("switch".into())).await.unwrap();
+    expect(page, "switch:ready").await;
+}
+
+#[tokio::test]
+async fn preset_switch_keeps_one_recorder_through_an_unanswered_offer() {
+    str0m::crypto::from_feature_flags().install_process_default();
+    static STARTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let (control, link) = create(|input, stop, options| {
+        STARTS.fetch_add(1, Ordering::Relaxed);
+        tones(input, stop, options)
+    })
+    .await;
+    let (mut phone, token) = paired(&link).await;
+    let (mut tablet, _) = paired(&link).await;
+    switch(&mut phone).await;
+    assert!(control.configure(Preferences::default()));
+    let mut stream = listener(&link, &format!("listen:{token}:gain:50:pcm")).await;
+    hear(&mut stream, 8192).await;
+    // An idle pairing cannot hold another listener's route.
+    switch(&mut tablet).await;
+    assert_eq!(control.sessions.lock().unwrap().holds, 0);
+    switch(&mut phone).await;
+    switch(&mut phone).await;
+    assert_eq!(control.sessions.lock().unwrap().holds, 1);
+    stream.close(None).await.unwrap();
+    switching(&control).await;
+    let mut rtc = listener(&link, &format!("listen:{token}:resume:rtc")).await;
+    assert!(next(&mut rtc).await.to_text().unwrap().starts_with("v=0"));
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    rtc.close(None).await.unwrap();
+    switching(&control).await;
+    let mut resumed = listener(&link, &format!("listen:{token}:resume:eq:pcm")).await;
+    assert!(matches!(next(&mut resumed).await, Msg::Binary(_)));
+    phone.send(Msg::Text("mixer".into())).await.unwrap();
+    expect(&mut phone, "mix:0:50:100").await;
+    assert_eq!(STARTS.load(Ordering::Relaxed), 1);
+    resumed.close(None).await.unwrap();
+    idle(&control).await;
+    assert!(control.configure(Preferences::default()));
+}
+
+#[tokio::test]
+async fn unfinished_preset_switch_releases_capture() {
+    for reason in ["cancel", "stop", "disconnect", "lost", "timeout"] {
+        let (control, link) = create(tones).await;
+        let (mut phone, token) = paired(&link).await;
+        let mut stream = listener(&link, &format!("listen:{token}:pcm")).await;
+        hear(&mut stream, 16384).await;
+        switch(&mut phone).await;
+        stream.close(None).await.unwrap();
+        switching(&control).await;
+        match reason {
+            "cancel" => phone.send(Msg::Text("switch:cancel".into())).await.unwrap(),
+            "stop" => {
+                control.stop(false);
+                let mut retry = listener(&link, &format!("listen:{token}:resume:pcm")).await;
+                expect(&mut retry, "stopped").await;
+            }
+            "disconnect" => control.disconnect(1),
+            "lost" => phone.close(None).await.unwrap(),
+            _ => tokio::time::sleep(protocol::SWITCH_TIMEOUT).await,
+        }
+        idle(&control).await;
+        assert!(control.configure(Preferences::default()));
+    }
+}
+
+#[tokio::test]
+async fn stop_wakes_the_last_recorder_even_if_no_more_audio_arrives() {
+    let (control, link) = create(|mut input, stop, _| {
+        input.push([0.5; 960])?;
+        let start = std::time::Instant::now();
+        while !stop.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(5) {
+            std::thread::park_timeout(Duration::from_secs(5));
+        }
+        Ok(())
+    })
+    .await;
+    let mut ws = listener(&link, "pcm").await;
+    hear(&mut ws, 16384).await;
+    control.stop(false);
+    expect(&mut ws, "stopped").await;
+    idle(&control).await;
+}
+
 #[tokio::test]
 async fn private_session_and_desktop_stop() {
     let (control, link) = create(tones).await;
@@ -436,17 +537,14 @@ async fn desktop_disconnect_stops_only_the_selected_legacy_stream() {
 }
 
 #[tokio::test]
-async fn mixer_reports_master_to_both_pages_without_scaling_captured_audio_twice() {
+async fn legacy_mixer_edits_only_the_requesting_listener() {
     let (control, link) = create(tones).await;
     let (mut phone, a) = paired(&link).await;
     let (mut tablet, b) = paired(&link).await;
     let idle = control.snapshot();
-    assert_eq!(idle.master.get(), 100);
     assert_eq!(idle.devices[0].label, "Device 1");
     assert_eq!(idle.devices[1].label, "Device 2");
     assert!(idle.devices.iter().all(|d| !d.streaming));
-    // Desktop adjustments before the first Play survive the browser handshake.
-    idle.devices[0].level.set(50);
     for page in [&mut phone, &mut tablet] {
         page.send(Msg::Text("name:  Living   room ".into()))
             .await
@@ -454,8 +552,10 @@ async fn mixer_reports_master_to_both_pages_without_scaling_captured_audio_twice
         expect(page, "named:Living room").await;
         page.send(Msg::Text("mixer".into())).await.unwrap();
     }
-    expect(&mut phone, "mix:0:50:100").await;
+    expect(&mut phone, "mix:0:100:100").await;
     expect(&mut tablet, "mix:0:100:100").await;
+    phone.send(Msg::Text("level:1:50".into())).await.unwrap();
+    expect(&mut phone, "mix:1:50:100").await;
     let mut first = listener(&link, &format!("listen:{a}:pcm")).await;
     let mut second = listener(&link, &format!("listen:{b}:pcm")).await;
     hear(&mut first, 8192).await;
@@ -466,26 +566,19 @@ async fn mixer_reports_master_to_both_pages_without_scaling_captured_audio_twice
         .iter()
         .all(|d| d.streaming && d.label == "Living room"));
     assert_ne!(live.devices[0].number, live.devices[1].number);
-    live.master.set(50);
-    expect(&mut phone, "mix:0:50:50").await;
-    expect(&mut tablet, "mix:0:100:50").await;
-    // The tone generator stands in for post-mixer capture. Only the two
-    // personal sliders may attenuate its samples at this point.
+    tablet.send(Msg::Text("level:1:75".into())).await.unwrap();
+    expect(&mut tablet, "mix:1:75:100").await;
     hear(&mut first, 8192).await;
-    hear(&mut second, 16384).await;
-    phone.send(Msg::Text("master:0".into())).await.unwrap();
-    phone.send(Msg::Text("level:1:25".into())).await.unwrap();
-    expect(&mut phone, "mix:1:25:50").await;
-    assert_eq!(live.devices[0].level.get(), 25);
-    assert_eq!(live.devices[1].level.get(), 100);
-    assert_eq!(live.master.get(), 50);
+    hear(&mut second, 12288).await;
+    phone.send(Msg::Text("level:2:25".into())).await.unwrap();
+    expect(&mut phone, "mix:2:25:100").await;
     hear(&mut first, 4096).await;
-    phone.send(Msg::Text("master:2:0".into())).await.unwrap();
-    expect(&mut phone, "mix:2:25:0").await;
-    expect(&mut tablet, "mix:0:100:0").await;
-    assert_eq!(live.master.get(), 0);
+    phone.send(Msg::Text("master:3:0".into())).await.unwrap();
+    expect(&mut phone, "mix:3:25:100").await;
+    tablet.send(Msg::Text("ping:1".into())).await.unwrap();
+    assert_eq!(next(&mut tablet).await.to_text().unwrap(), "pong:1");
     hear(&mut first, 4096).await;
-    hear(&mut second, 16384).await;
+    hear(&mut second, 12288).await;
     control.stop(false);
     expect(&mut first, "stopped").await;
     expect(&mut second, "stopped").await;
@@ -493,30 +586,28 @@ async fn mixer_reports_master_to_both_pages_without_scaling_captured_audio_twice
     let stopped = control.snapshot();
     assert!(!stopped.devices[0].streaming);
     assert_eq!(stopped.devices[0].label, "Living room");
-    assert_eq!(stopped.devices[0].level.get(), 25);
-    phone.send(Msg::Text("master:3:80".into())).await.unwrap();
-    expect(&mut phone, "mix:3:25:0").await;
-    assert_eq!(stopped.master.get(), 0);
-    stopped.master.set(100);
-    expect(&mut phone, "mix:3:25:100").await;
+    phone.send(Msg::Text("master:4:80".into())).await.unwrap();
+    expect(&mut phone, "mix:4:25:100").await;
     let mut replay = listener(&link, &format!("listen:{a}:gain:100:pcm")).await;
     hear(&mut replay, 4096).await;
     replay.close(None).await.unwrap();
     phone.close(None).await.unwrap();
     counts(&control, 1, 0).await;
-    let (_new, _) = paired(&link).await;
+    let (mut new, _) = paired(&link).await;
     let current = control.snapshot();
     assert_eq!(current.devices[0].number, 2);
     assert_eq!(current.devices[1].label, "Device 3");
-    assert_eq!(current.devices[1].level.get(), 100);
+    new.send(Msg::Text("mixer".into())).await.unwrap();
+    expect(&mut new, "mix:0:100:100").await;
 }
 
 #[tokio::test]
 async fn browser_accent_follows_the_pc_without_restarting_playback() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let (control, link) = create(tones).await;
+    assert_eq!(control.browser_theme(), player::Theme::default());
     let mut preferences = appearance::Preferences {
-        dark: Some(false),
+        dark: Some(true),
         accent: Some([0, 9, 255]),
     };
     control.set_appearance(preferences);
@@ -528,29 +619,38 @@ async fn browser_accent_follows_the_pc_without_restarting_playback() {
     let mut page = String::new();
     client.read_to_string(&mut page).await.unwrap();
     assert!(page.contains(r##"data-accent="#0009ff""##));
+    assert!(page.contains(r#"data-scheme="dark""#));
 
     let (mut phone, token) = paired(&link).await;
+    let (mut accent_only, _) = paired(&link).await;
     let (mut legacy, _) = paired(&link).await;
-    phone.send(Msg::Text("theme".into())).await.unwrap();
-    expect(&mut phone, "accent:#0009ff").await;
+    phone.send(Msg::Text("appearance".into())).await.unwrap();
+    expect(&mut phone, "appearance:dark:#0009ff").await;
+    accent_only.send(Msg::Text("theme".into())).await.unwrap();
+    expect(&mut accent_only, "accent:#0009ff").await;
     let mut stream = listener(&link, &format!("listen:{token}:pcm")).await;
     hear(&mut stream, 16384).await;
-    preferences.dark = Some(true);
+    preferences.dark = Some(false);
     control.set_appearance(preferences);
-    phone.send(Msg::Text("ping:7".into())).await.unwrap();
-    assert_eq!(next(&mut phone).await, Msg::Text("pong:7".into()));
+    expect(&mut phone, "appearance:light:#0009ff").await;
+    accent_only.send(Msg::Text("ping:7".into())).await.unwrap();
+    assert_eq!(next(&mut accent_only).await, Msg::Text("pong:7".into()));
     preferences.accent = Some([0x33, 0x66, 0x99]);
     control.set_appearance(preferences);
-    expect(&mut phone, "accent:#336699").await;
+    expect(&mut phone, "appearance:light:#336699").await;
+    expect(&mut accent_only, "accent:#336699").await;
     control.set_appearance(appearance::Preferences::default());
-    expect(&mut phone, "accent:#f58243").await;
+    expect(&mut phone, "appearance:light:#f58243").await;
+    expect(&mut accent_only, "accent:#f58243").await;
+    control.set_system_dark(true);
+    expect(&mut phone, "appearance:dark:#f58243").await;
     legacy.send(Msg::Text("ping:9".into())).await.unwrap();
     assert_eq!(next(&mut legacy).await, Msg::Text("pong:9".into()));
     stream.send(Msg::Text("ping:8".into())).await.unwrap();
     expect(&mut stream, "pong:8").await;
     hear(&mut stream, 16384).await;
     stream.close(None).await.unwrap();
-    counts(&control, 2, 0).await;
+    counts(&control, 3, 0).await;
 }
 
 #[tokio::test]
@@ -745,8 +845,28 @@ async fn portable_pipewire() {
         assert!(output.status.success());
         String::from_utf8(output.stdout).unwrap()
     };
+    const PC: &str = "isolated_test_output";
+    const FULL: (u64, u64, bool) = (65536, 65536, false);
+    let volume = |name: &str| {
+        let sinks: Vec<serde_json::Value> =
+            serde_json::from_str(&pactl(&["--format=json", "list", "sinks"])).unwrap();
+        let sink = sinks.iter().find(|s| s["name"] == name).unwrap();
+        let channel = |c: &str| sink["volume"][c]["value"].as_u64().unwrap();
+        (
+            channel("front-left"),
+            channel("front-right"),
+            sink["mute"].as_bool().unwrap(),
+        )
+    };
+    // The original output stays muted with its own balance throughout.
+    pactl(&["set-sink-volume", PC, "16384", "32768"]);
+    pactl(&["set-sink-mute", PC, "1"]);
     let check_output = |name: &str| {
         assert_eq!(pactl(&["get-default-sink"]).trim(), name);
+        assert_eq!(volume(PC), (16384, 32768, true));
+        if name != PC {
+            assert_eq!(volume(name), FULL);
+        }
         let sinks = pactl(&["list", "short", "sinks"]);
         let id = sinks
             .lines()
@@ -778,11 +898,10 @@ async fn portable_pipewire() {
         }
         assert!(heard_tone, "The listener received no audio");
     }
-    check_output("isolated_test_output");
-    assert!(player_page(DEFAULT_ACCENT).contains("PC audio will switch to this device."));
+    check_output(PC);
+    assert!(player_page(player::Theme::default()).contains("Paired successfully"));
     let (control, link) = create(capture::run).await;
-    let master = control.snapshot().master;
-    let _volume = master.watch();
+    let temporary = format!("anyspeaker_{}", std::process::id());
     let mut cases = vec![(true, false), (false, false)];
     if !crate::is_flatpak() {
         cases.extend([(true, true), (false, true)]);
@@ -794,26 +913,43 @@ async fn portable_pipewire() {
         let (mut pair, token) = paired(&link).await;
         pair.send(Msg::Text("mixer".into())).await.unwrap();
         expect(&mut pair, "mix:0:100:100").await;
-        check_output("isolated_test_output");
+        check_output(PC);
         let mut ws = listener(&link, &format!("listen:{token}:pcm")).await;
         hear_tone(&mut ws).await;
-        check_output(&format!("anyspeaker_{}", std::process::id()));
-        // tests/desktop.sh feeds a 512-peak tone. The PulseAudio volume
-        // curve at 50% gives 1/8 amplitude in both PipeWire capture paths.
-        // A second software master would halve that again.
-        pair.send(Msg::Text("master:1:50".into())).await.unwrap();
-        expect(&mut pair, "mix:1:100:50").await;
-        hear(&mut ws, 64).await;
-        ws.send(Msg::Text("volume:50".into())).await.unwrap();
-        expect(&mut ws, "volume:50").await;
-        hear(&mut ws, 32).await;
-        pactl(&["set-sink-mute", "@DEFAULT_SINK@", "1"]);
-        hear(&mut ws, 0).await;
-        master.set(100);
-        hear(&mut ws, 256).await;
-        ws.send(Msg::Text("volume:100".into())).await.unwrap();
-        expect(&mut ws, "volume:100").await;
+        check_output(&temporary);
+        // No other listener is present. Check the real default and the
+        // existing application's output while both audio sockets are closed.
+        switch(&mut pair).await;
+        ws.close(None).await.unwrap();
+        switching(&control).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        check_output(&temporary);
+        ws = listener(&link, &format!("listen:{token}:resume:pcm")).await;
         hear_tone(&mut ws).await;
+        check_output(&temporary);
+        // tests/desktop.sh feeds a 512-peak tone. Legacy requests cannot
+        // attenuate it, and external changes must be corrected on both paths.
+        pair.send(Msg::Text("master:1:50".into())).await.unwrap();
+        expect(&mut pair, "mix:1:100:100").await;
+        hear(&mut ws, 512).await;
+        pactl(&["set-sink-volume", &temporary, "50%", "25%"]);
+        pactl(&["set-sink-mute", &temporary, "1"]);
+        timeout(Duration::from_secs(2), async {
+            while volume(&temporary) != FULL {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("The temporary output did not return to 100% unmuted");
+        ws.send(Msg::Text("ping:1".into())).await.unwrap();
+        expect(&mut ws, "pong:1").await;
+        hear(&mut ws, 512).await;
+        pair.send(Msg::Text("level:2:50".into())).await.unwrap();
+        expect(&mut pair, "mix:2:50:100").await;
+        hear(&mut ws, 256).await;
+        pair.send(Msg::Text("level:3:100".into())).await.unwrap();
+        expect(&mut pair, "mix:3:100:100").await;
+        hear(&mut ws, 512).await;
         if desktop_stop && !direct {
             // The private session bus has no media players. A missing player
             // must not close the socket or interrupt the active audio route.
@@ -870,7 +1006,7 @@ async fn portable_pipewire() {
         let mut other = listener(&link, &format!("listen:{second}:pcm")).await;
         hear_tone(&mut other).await;
         counts(&control, 2, 2).await;
-        check_output(&format!("anyspeaker_{}", std::process::id()));
+        check_output(&temporary);
         if desktop_stop {
             control.stop(false);
             expect(&mut ws, "stopped").await;
@@ -878,7 +1014,7 @@ async fn portable_pipewire() {
         } else {
             ws.close(None).await.unwrap();
             counts(&control, 2, 1).await;
-            check_output(&format!("anyspeaker_{}", std::process::id()));
+            check_output(&temporary);
             other.send(Msg::Text("ping:6".into())).await.unwrap();
             expect(&mut other, "pong:6").await;
             hear_tone(&mut other).await;
@@ -886,18 +1022,18 @@ async fn portable_pipewire() {
         }
         counts(&control, 2, 0).await;
         assert_eq!(control.snapshot().error, None);
-        check_output("isolated_test_output");
+        check_output(PC);
         if desktop_stop {
             // Stop preserved both pairings. Disconnect the only playing page
             // after a manual restart and restore the route even with one idle.
             let mut resumed = listener(&link, &format!("listen:{token}:pcm")).await;
             hear_tone(&mut resumed).await;
-            check_output(&format!("anyspeaker_{}", std::process::id()));
+            check_output(&temporary);
             control.disconnect(control.snapshot().devices[0].number);
             disconnected(&mut resumed).await;
             counts(&control, 1, 0).await;
             assert_eq!(control.snapshot().error, None);
-            check_output("isolated_test_output");
+            check_output(PC);
         }
         assert!(!pactl(&["list", "short", "sinks"]).contains("anyspeaker_"));
     }
@@ -922,7 +1058,7 @@ async fn browser_playback(tcp_only: bool) {
         tcp_only.then(|| std::net::UdpSocket::bind(socket.local_addr().unwrap()).unwrap());
     let control = Control::new();
     let mut probe = browser_tests::Probe::new();
-    let page = probe.page(player_page(DEFAULT_ACCENT), tcp_only);
+    let page = probe.page(player_page(control.browser_theme()), tcp_only);
     let link = launch(socket, control.clone(), tones, move |_| page.clone()).unwrap();
     probe.launch(&link);
     let result = timeout(Duration::from_secs(20), async {

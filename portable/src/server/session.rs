@@ -5,6 +5,7 @@ use crate::{
     flow::Flow,
     mixer::Level,
     network::{self, Connection},
+    player::ThemeSubscription,
     protocol, report,
     rtc::Peer,
     transport::{Monitor, RtpMonitor},
@@ -14,13 +15,13 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use std::{
     net::IpAddr,
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicU32, Ordering},
         Arc,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{mpsc, oneshot, watch},
     time::timeout,
 };
 
@@ -58,6 +59,64 @@ async fn disconnected(ws: &mut WebSocket) {
     .await;
 }
 
+fn switch(server: &Server, token: &str) {
+    let control = server.control.clone();
+    let mut state = control.sessions.lock().unwrap();
+    let Some(listener) = state
+        .listeners
+        .iter_mut()
+        .find(|l| l.id == token && !l.closing)
+    else {
+        return;
+    };
+    // If two switches overlap, the intermediate stream's first packet
+    // must not release the hold before the final choice takes over.
+    listener.superseded = true;
+    if !listener.has_audio {
+        return;
+    }
+    let Some(pair) = state.pairs.get_mut(token) else {
+        return;
+    };
+    if pair.stopped || pair.handoff.is_some() {
+        return;
+    }
+    let Some(hold) = server.engine.hold() else {
+        return;
+    };
+    let (cancel, cancelled) = oneshot::channel();
+    pair.handoff = Some(cancel);
+    state.holds += 1;
+    drop(state);
+
+    // The old listener can now leave normally. The replacement may need
+    // to negotiate WebRTC or fall back to Adaptive before it acquires audio.
+    let token = token.to_owned();
+    tokio::spawn(async move {
+        let _ = timeout(protocol::SWITCH_TIMEOUT, cancelled).await;
+        // The last subscriber may need to wait for pactl to restore audio.
+        // Never block the registry, the UI or a socket task on that work.
+        let result = tokio::task::spawn_blocking(move || hold.release())
+            .await
+            .unwrap_or_else(|_| Err("Audio worker stopped".into()));
+        let mut state = control.sessions.lock().unwrap();
+        state.holds -= 1;
+        if let Some(pair) = state.pairs.get_mut(&token) {
+            // An earlier release may race with a later preset change.
+            if pair
+                .handoff
+                .as_ref()
+                .is_some_and(oneshot::Sender::is_closed)
+            {
+                pair.handoff = None;
+            }
+        }
+        if let Err(error) = result {
+            state.error = Some(error);
+        }
+    });
+}
+
 async fn pair(server: &Server, ws: &mut WebSocket, remote: IpAddr, ticket: Option<&str>) {
     let control = &server.control;
     let token = protocol::pair_token();
@@ -76,7 +135,7 @@ async fn pair(server: &Server, ws: &mut WebSocket, remote: IpAddr, ticket: Optio
     if text(ws, format!("paired:{token}")).await.is_ok() {
         let mut deadline = tokio::time::Instant::now() + Duration::from_secs(9);
         let mut appearance = control.appearance.subscribe();
-        let mut sent = None;
+        let mut theme = ThemeSubscription::default();
         let mut mixer = false;
         let mut now = false;
         let mut tick = tokio::time::interval(Duration::from_millis(40));
@@ -85,7 +144,14 @@ async fn pair(server: &Server, ws: &mut WebSocket, remote: IpAddr, ticket: Optio
             let command = tokio::select! {
                 _ = disconnect.changed() => break,
                 _ = tokio::time::sleep_until(deadline) => break,
-                _ = appearance.changed(), if sent.is_some() => Some("theme".into()),
+                _ = appearance.changed(), if theme.active() => {
+                    if let Some(reply) = theme.update(control.browser_theme()) {
+                        if text(ws, reply).await.is_err() {
+                            break;
+                        }
+                    }
+                    continue;
+                }
                 _ = tick.tick(), if mixer || now => None,
                 msg = ws.recv() => match msg {
                     Some(Ok(Message::Text(message))) => Some(message),
@@ -94,6 +160,16 @@ async fn pair(server: &Server, ws: &mut WebSocket, remote: IpAddr, ticket: Optio
                 }
             };
             let reply = match command.as_deref() {
+                Some("switch") => {
+                    switch(server, &token);
+                    Some("switch:ready".into())
+                }
+                Some("switch:cancel") => {
+                    if let Some(pair) = control.sessions.lock().unwrap().pairs.get_mut(&token) {
+                        pair.handoff = None;
+                    }
+                    None
+                }
                 Some("now") => {
                     let mut state = control.sessions.lock().unwrap();
                     let Some(pair) = state.pairs.get_mut(&token) else {
@@ -104,16 +180,8 @@ async fn pair(server: &Server, ws: &mut WebSocket, remote: IpAddr, ticket: Optio
                     state.refresh_sharing();
                     state.now_message(&token)
                 }
-                Some("theme") => {
-                    let accent = appearance
-                        .borrow_and_update()
-                        .accent
-                        .unwrap_or(super::DEFAULT_ACCENT);
-                    if sent == Some(accent) {
-                        continue;
-                    }
-                    sent = Some(accent);
-                    Some(format!("accent:{}", crate::palette::hex(accent)))
+                Some(request @ ("theme" | "appearance")) => {
+                    theme.subscribe(request, control.browser_theme())
                 }
                 Some(message) if message.starts_with("ping:") => {
                     let Ok(id) = message[5..].parse::<u32>() else {
@@ -126,14 +194,13 @@ async fn pair(server: &Server, ws: &mut WebSocket, remote: IpAddr, ticket: Optio
                     // Read the channel under the registry lock but release it
                     // before any network I/O, including a slow device's write.
                     let mut state = control.sessions.lock().unwrap();
-                    let streaming = state.streaming(&token);
                     let Some(pair) = state.pairs.get_mut(&token) else {
                         break;
                     };
                     let channel = &mut pair.channel;
                     if let Some(message) = message {
                         mixer |= message == "mixer";
-                        channel.receive(message, streaming)
+                        channel.receive(message)
                     } else {
                         channel.sync().or_else(|| state.now_message(&token))
                     }
@@ -149,13 +216,6 @@ async fn pair(server: &Server, ws: &mut WebSocket, remote: IpAddr, ticket: Optio
     // The PC may have removed the pairing while a mixer command was in flight.
     if !control.sessions.lock().unwrap().pairing_lost(&token) {
         disconnected(ws).await;
-    }
-}
-
-struct Cancel(Arc<AtomicBool>);
-impl Drop for Cancel {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
     }
 }
 
@@ -212,8 +272,7 @@ pub(super) async fn run(server: Server, mut ws: WebSocket, connection: Connectio
     });
     let requested_rate = Arc::new(AtomicU32::new(bitrate.unwrap_or_default()));
     let encoder_rate = requested_rate.clone();
-    let cancel = Cancel(Arc::new(AtomicBool::new(false)));
-    let flag = cancel.0.clone();
+    let (cancel, cancelled) = oneshot::channel();
     let owned = mode.to_owned();
     let capture = server.capture;
     let engine = server.engine.clone();
@@ -226,7 +285,7 @@ pub(super) async fn run(server: Server, mut ws: WebSocket, connection: Connectio
                 Pipeline::new(&owned, video, eq, tx)?
                     .with_volume(gain)
                     .with_rate(encoder_rate),
-                &flag,
+                cancelled,
                 prefs.capture,
             )
         }));
@@ -359,6 +418,7 @@ impl Stream<'_> {
     ) -> Result<()> {
         let sessions = &self.server.control.sessions;
         let mut start_capture = Some(start_capture);
+        let mut first_packet = true;
         let mut last_ping = Instant::now();
         let mut controls = crate::controls::Controls::default();
         let mut tick = tokio::time::interval(Duration::from_millis(50));
@@ -416,6 +476,17 @@ impl Stream<'_> {
                 } => if !result? { return Ok(()); },
                 packet = rx.recv() => {
                     let Some(packet) = packet else { return Ok(()) };
+                    if first_packet {
+                        first_packet = false;
+                        let mut state = sessions.lock().unwrap();
+                        let listener = state.listener(self.id);
+                        listener.has_audio = true;
+                        if !listener.superseded {
+                            if let Some(pair) = state.pairs.get_mut(self.id) {
+                                pair.handoff = None;
+                            }
+                        }
+                    }
                     if self.rtc.as_ref().is_none_or(Peer::is_connected) {
                         // Only acknowledge a rate once the encoder has actually applied it.
                         if confirm_rate && packet.bitrate == self.requested_rate.load(Ordering::Relaxed) {

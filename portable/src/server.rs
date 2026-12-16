@@ -7,7 +7,7 @@ use crate::{
     appearance, capture,
     mixer::{Channel, Level, Recovery},
     network::Connection,
-    palette::{Rgb, DEFAULT_ACCENT},
+    palette::DEFAULT_ACCENT,
     player,
     protocol::{self, WS_PROTOCOL},
     transport::Snapshot,
@@ -33,7 +33,6 @@ pub struct Status {
     pub paired: usize,
     pub streaming: usize,
     pub connecting: usize,
-    pub master: crate::route::Master,
     pub devices: Vec<Device>,
     pub error: Option<String>,
     pub levels: [u8; 40],
@@ -49,7 +48,6 @@ pub struct Device {
     pub label: String,
     pub remote: IpAddr,
     pub streaming: bool,
-    pub level: Level,
 }
 
 // A page keeps its pairing socket open independently of the audio socket.
@@ -58,10 +56,11 @@ pub struct Device {
 struct Sessions {
     pairs: HashMap<String, Pair>,
     recovery: Recovery,
-    master: crate::route::Master,
     sharing: crate::now::Sharing,
     number: u64,
     listeners: Vec<Listener>,
+    // Includes holds winding down on the recorder's blocking thread.
+    holds: usize,
     preferences: Preferences,
     page_opened: bool,
     error: Option<String>,
@@ -71,6 +70,7 @@ struct Sessions {
 
 struct Pair {
     stopped: bool,
+    handoff: Option<tokio::sync::oneshot::Sender<()>>,
     remote: IpAddr,
     disconnect: watch::Sender<()>,
     channel: Channel,
@@ -83,6 +83,8 @@ struct Listener {
     legacy: bool,
     closing: bool,
     connecting: bool,
+    has_audio: bool,
+    superseded: bool,
     levels: [u8; 40],
     tcp: Option<Snapshot>,
     priority_active: bool,
@@ -114,9 +116,10 @@ impl Sessions {
         self.pairs.insert(
             id,
             Pair {
-                channel: Channel::new(self.number, &self.master),
+                channel: Channel::new(self.number),
                 now: Default::default(),
                 stopped: false,
+                handoff: None,
                 remote,
                 disconnect,
             },
@@ -268,6 +271,8 @@ impl Sessions {
             legacy: token.is_none(),
             closing: false,
             connecting: protocol::opus_bitrate(mode).is_some(),
+            has_audio: false,
+            superseded: false,
             levels: [0; 40],
             tcp: None,
             priority_active: false,
@@ -293,10 +298,18 @@ impl Default for Preferences {
     }
 }
 
+// Keep the window-system fallback separate from explicit desktop settings.
+// The tray can update the latter even while the window is minimised.
+#[derive(Default)]
+struct Appearance {
+    preferences: appearance::Preferences,
+    system_dark: bool,
+}
+
 #[derive(Clone)]
 pub struct Control {
     sessions: Arc<Mutex<Sessions>>,
-    appearance: watch::Sender<appearance::Preferences>,
+    appearance: watch::Sender<Appearance>,
     stop: watch::Sender<u64>,
     after_quit: Arc<Mutex<Option<crate::maintenance::Action>>>,
 }
@@ -305,7 +318,7 @@ impl Control {
     pub fn new() -> Self {
         Self {
             sessions: Arc::default(),
-            appearance: watch::channel(appearance::Preferences::default()).0,
+            appearance: watch::channel(Appearance::default()).0,
             stop: watch::channel(0).0,
             after_quit: Arc::default(),
         }
@@ -319,14 +332,23 @@ impl Control {
         state.refresh_sharing();
     }
     pub fn appearance(&self) -> appearance::Preferences {
-        *self.appearance.borrow()
+        self.appearance.borrow().preferences
     }
     pub fn set_appearance(&self, preferences: appearance::Preferences) {
         self.appearance.send_if_modified(|old| {
-            let changed = *old != preferences;
-            *old = preferences;
-            changed
+            std::mem::replace(&mut old.preferences, preferences) != preferences
         });
+    }
+    pub fn set_system_dark(&self, dark: bool) {
+        self.appearance
+            .send_if_modified(|old| std::mem::replace(&mut old.system_dark, dark) != dark);
+    }
+    pub fn browser_theme(&self) -> player::Theme {
+        let desktop = self.appearance.borrow();
+        player::Theme {
+            dark: desktop.preferences.dark.unwrap_or(desktop.system_dark),
+            accent: desktop.preferences.accent.unwrap_or(DEFAULT_ACCENT),
+        }
     }
     pub fn snapshot(&self) -> Status {
         let state = self.sessions.lock().unwrap();
@@ -338,14 +360,18 @@ impl Control {
             .next()
             .or_else(|| live.clone().next())
             .or_else(|| state.listeners.iter().find(|l| !l.connecting));
+        let switching = state
+            .pairs
+            .iter()
+            .filter(|(id, pair)| pair.handoff.is_some() && !live.clone().any(|l| &l.id == *id))
+            .count();
         let mut levels = [0; 40];
         for listener in active.clone() {
             for (current, level) in levels.iter_mut().zip(listener.levels) {
                 *current = level.max(*current);
             }
         }
-        // Stable device numbers keep names and sliders attached to the
-        // correct page even if an older device disconnects during a drag.
+        // Keep the list in pairing order even when devices have matching names.
         let mut devices: Vec<_> = state
             .pairs
             .iter()
@@ -353,17 +379,17 @@ impl Control {
                 number: pair.channel.number,
                 label: pair.channel.label(),
                 remote: pair.remote,
-                level: pair.channel.personal.clone(),
                 streaming: active.clone().any(|listener| &listener.id == id),
             })
             .collect();
         devices.sort_unstable_by_key(|device| device.number);
         Status {
-            playing: first.map(|l| l.mode.clone()),
+            playing: first
+                .map(|l| l.mode.clone())
+                .or_else(|| (state.holds != 0).then(|| "switching".into())),
             paired: devices.len(),
             streaming: active.count(),
-            connecting: live.filter(|l| l.connecting).count(),
-            master: state.master.clone(),
+            connecting: live.filter(|l| l.connecting).count() + switching,
             devices,
             error: state.error.clone(),
             levels,
@@ -375,7 +401,7 @@ impl Control {
     }
     pub fn configure(&self, preferences: Preferences) -> bool {
         let mut state = self.sessions.lock().unwrap();
-        if !state.listeners.is_empty() || state.quitting {
+        if !state.listeners.is_empty() || state.holds != 0 || state.quitting {
             return false;
         }
         state.preferences = preferences;
@@ -395,6 +421,7 @@ impl Control {
         state.recovery = Recovery::default();
         for pair in state.pairs.values_mut() {
             pair.stopped = true;
+            pair.handoff = None;
         }
         for listener in &mut state.listeners {
             listener.closing = true;
@@ -483,15 +510,15 @@ pub async fn start(ip: Ipv4Addr, control: Control) -> Result<String> {
     launch(listener, control, capture::run, player_page)
 }
 
-fn player_page(accent: Rgb) -> String {
-    player::themed_page(&gethostname::gethostname().to_string_lossy(), accent)
+fn player_page(theme: player::Theme) -> String {
+    player::themed_page(&gethostname::gethostname().to_string_lossy(), theme)
 }
 
 fn launch(
     listener: TcpListener,
     control: Control,
     capture: capture::Recorder,
-    page: impl Fn(Rgb) -> String + Clone + Send + Sync + 'static,
+    page: impl Fn(player::Theme) -> String + Clone + Send + Sync + 'static,
 ) -> Result<String> {
     let local = listener.local_addr().map_err(|e| e.to_string())?;
     let path = format!("/{}", uuid::Uuid::new_v4().simple());
@@ -509,8 +536,7 @@ fn launch(
             &format!("{path}/"),
             get(move || async move {
                 visits.sessions.lock().unwrap().page_opened = true;
-                let accent = visits.appearance().accent.unwrap_or(DEFAULT_ACCENT);
-                asset("text/html; charset=utf-8", page(accent))
+                asset("text/html; charset=utf-8", page(visits.browser_theme()))
             }),
         )
         .route(

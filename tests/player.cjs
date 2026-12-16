@@ -1,16 +1,41 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const { page, read } = require('./player-source.cjs');
+const { page, read, scripts } = require('./player-source.cjs');
 const html = page();
-const js = html.split('<script>')[1].split('</script>')[0];
+const js = scripts(html);
 let socket,peer,beat,probe,draw,startTimes=[],clock=0,chartHeight=0,packets=0;
 let pairBeat,progressTick,token='0123456789abcdef'.repeat(2);
 const listen=mode=>'listen:'+token+':'+mode;
 const nodes={},timers=new Map(),listeners={};
+function assertDisconnected(){
+ assert.equal(get('#toggle').textContent,'Reconnect and Resume');
+ assert(!get('#toggle').hidden && !get('#toggle').disabled);
+ assert(get('main').classList.disconnected);
+ assert(get('#nameHome').hidden && get('#remote').hidden && !get('#options').open);
+}
+function assertClosed(){
+ assert(get('main').classList.disconnected && get('main').classList.closed);
+ assert(get('#toggle').hidden && get('#toggle').disabled && !get('#toggle').textContent);
+ assert(get('#nameHome').hidden && get('#remote').hidden && !get('#options').open);
+ assert.match(get('#status').textContent,/Connection closed\s+Open AnySpeaker on Studio-PC and scan the QR code again\./);
+ assert(!pairBeat && !timers.size);
+}
+function stopAndStayPaired(){
+ assert.equal(get('#toggle').textContent,'Stop Stream');
+ get('#toggle').click();
+ assert(get('#stopPrompt').open);
+ get('#stopOnly').click();
+ assert(!get('#stopPrompt').open);
+}
 const brush={fillRect(){},beginPath(){},moveTo(){},lineTo(x,y){chartHeight=Math.max(chartHeight,y-150)},stroke(){}};
 const colours=new Map();
-const documentElement={dataset:{accent:'#f58243'},style:{setProperty(k,v){colours.set(k,v)}}};
+const documentElement={dataset:{accent:'#001fff',scheme:'dark'},style:{setProperty(k,v){colours.set(k,v)}}};
 function get(name){
- return nodes[name]??={dataset:{},setAttribute(k,v){this[k]=v},getAttribute(k){return this[k]},removeAttribute(k){delete this[k]},showModal(){this.open=true},close(){this.open=false;this.onclose?.()},append(child){child.parentElement=this},focus(){},blur(){},classList:{toggle(){}},getContext:()=>brush,click(){this.onclick()}};
+ return nodes[name]??={dataset:{},style:{setProperty(k,v){this[k]=v}},
+   replaceChildren(...children){
+     this.firstElementChild=children.find(child=>child.tag);
+     this.textContent=children.map(child=>child.textContent??child).join('');
+   },
+   setAttribute(k,v){this[k]=v},getAttribute(k){return this[k]},removeAttribute(k){delete this[k]},showModal(){this.open=true},close(){this.open=false;this.onclose?.()},append(child){child.parentElement=this},focus(){},blur(){},classList:{toggle(k,v){this[k]=v}},getContext:()=>brush,click(){this.onclick()}};
 }
 for(const id of ['transport','codec','buffer','opus']){
  const options=html.split('<select id="'+id+'">')[1].split('</select>')[0];
@@ -21,23 +46,40 @@ for(const id of ['transport','codec','buffer','opus']){
    return [{textContent:options.split('value="'+this.value+'"')[1].split('>')[1].split('<')[0]}]
  }});
 }
+get('#remote').hidden=/<div id="remote"[^>]* hidden>/.test(html);
+get('.spectrum').hidden=/<div class="spectrum"[^>]* hidden>/.test(html);
 get('#guidance').textContent=html.match(/id="guidance"[^>]*>([^<]+)/)[1];
 get('#rtcNote').textContent=html.match(/id="rtcNote"[^>]*>([^<]+)/)[1];
 get('#status').dataset.computer='Studio-PC';
+for(const id of ['pairedTemplate','closedTemplate']){
+ const content=html.split('<template id="'+id+'">')[1].split('</template>')[0];
+ get('#'+id).content={firstElementChild:{
+   textContent:content.replace(/<[^>]*>/g,'').trim().replace('{{computer_name}}',get('#status').dataset.computer)
+ }};
+}
 let fetchMode='fail',finishLoad,playedFrames=0,bufferSeconds=.03,outputs=0;
 const rx={packetsLost:0,silentConcealedSamples:0,packetsDiscarded:0,concealedSamples:0,concealmentEvents:0,jitter:0.006};
 get('audio').play=async()=>{};
+const motionPreference={matches:true,addEventListener(){}};
 const context={
  MediaStream:class {},
- getComputedStyle:()=>({getPropertyValue(name){assert.equal(name,'--canvas');return '#242321'}}),
+ getComputedStyle:node=>({direction:node.dir,backgroundColor:documentElement.dataset.scheme==='dark'?'#242321':'#faf9f6'}),
  async fetch(url){
    assert.equal(url,'opus.wasm?v=1');
    if(fetchMode==='fail')throw Error('unavailable');
    if(fetchMode==='wait')await new Promise(done=>{finishLoad=done});
    return {ok:true,arrayBuffer:async()=>Uint8Array.from(read('assets/opus.wasm')).buffer}
  },
- document:{documentElement,querySelector:get,hidden:false,addEventListener(name,fn){listeners[name]=fn}},location:{host:'localhost:8090',pathname:'/mock/'},
- window:{AudioContext:class {
+ ResizeObserver:class {constructor(callback){this.callback=callback} observe(element){element.resize=this.callback}},
+ document:{documentElement,body:get('body'),querySelector:get,hidden:false,addEventListener(name,fn){listeners[name]=fn},
+   createElement:tag=>({tag,dataset:{},textContent:'',setAttribute(k,v){this[k]=v},
+     append(...children){
+       this.firstElementChild=children[0];this.lastElementChild=children.at(-1);
+       this.textContent=children.map(child=>child.textContent).join('');
+     },
+     style:{setProperty(k,v){this[k]=v}},classList:{toggle(k,v){this[k]=v}}})},
+ location:{host:'localhost:8090',pathname:'/mock/'},
+ window:{matchMedia:()=>motionPreference,AudioContext:class {
    constructor(){outputs++}
    state='running';get currentTime(){return clock} resume(){} close(){}
    createBuffer(c,n,hz){return {getChannelData:()=>new Float32Array(n),duration:n/hz}}
@@ -46,7 +88,7 @@ const context={
      startTimes.push({t,end:t+span});
      playedFrames+=Math.round(48000*span);
    }}}
- }},navigator:{audioSession:{type:'auto'}},performance:{now:()=>clock*1000+2000},
+ }},navigator:{audioSession:{type:'auto'}},performance:{now:()=>clock*1000+2000,timeOrigin:1000},
  WebSocket:class {
    constructor(url,protocol){assert.equal(url,'ws://localhost:8090/mock-stream');assert.equal(protocol,'anyspeaker-v3');socket=this}
    messages=[];readyState=1;send(m){this.message=m;this.messages.push(m)} close(){this.readyState=3}
@@ -87,6 +129,8 @@ function runTimer(ms){
 async function heartbeat(){
  beat();assert.match(socket.message,/^ping:\d+$/);
  await socket.onmessage({data:socket.message.replace('ping:','pong:')});
+ // WebRTC getStats() runs independently of the synchronous pong handler.
+ await new Promise(setImmediate);
 }
 function consent(enabled){
  const toggle=get('#share');
@@ -104,26 +148,29 @@ function contrast(a,b){
  const ratio=luminance(a)/luminance(b);
  return Math.max(ratio,1/ratio);
 }
-function checkTheme(pairing){
- assert.match(html,/color-scheme:light dark/);
- assert.match(html,/prefers-color-scheme:light/);
- assert.match(html,/--fill:AccentColor;--on-fill:AccentColorText/);
- for(const accent of ['#000000','#ffffff','#fffe80','#061232','#ff00ff','#00ff00','#3584e4','#f58243']){
-   pairing.onmessage({data:'accent:'+accent});
-   assert.equal(colours.get('--desktop-fill'),accent);
-   const fill=accent.slice(1).match(/../g).map(c=>parseInt(c,16));
-   const text=colours.get('--desktop-on-fill')==='#000'?[0,0,0]:[255,255,255];
-   assert(contrast(fill,text)>=4.5);
-   for(const [mode,canvas] of [['dark',[36,35,33]],['light',[250,249,246]]]){
-     for(const part of ['accent','left','middle','right']){
-       const colour=colours.get('--desktop-'+mode+'-'+part).match(/\d+/g).map(Number);
-       assert(contrast(colour,canvas)>=(part==='accent'?4.5:3),accent+' '+mode+' '+part);
-     }
-   }
- }
- for(const bad of ['#fff','#123456; color:red','#xyzabc','red','#000000ff']){
-   pairing.onmessage({data:'accent:'+bad});
-   assert.equal(colours.get('--desktop-fill'),'#f58243');
+function checkTheme(fill){
+ const css=read('src/player/style.css').toString();
+ assert.match(css,/color-scheme:only dark/);
+ assert.match(css,/color-scheme:only light/);
+ assert.doesNotMatch(css,/AccentColor|--orange|#f58243|245,130,67/i);
+ assert.match(css,/#spectrum\{[^}]*background:var\(--wave\)/);
+ assert.match(css,/@media\(prefers-reduced-motion:no-preference\)/);
+ assert.match(css,/animation:panText [^;}]*linear [^;}]*infinite[;}]/);
+ assert.doesNotMatch(css,/animation:panText [^;}]*alternate/);
+ const rgb=value=>value.startsWith('#')?value.slice(1).match(/../g).map(c=>parseInt(c,16)):value.match(/\d+/g).map(Number);
+ assert.equal(colours.get('--fill'),fill);
+ assert(contrast(rgb(fill),rgb(colours.get('--on-fill')))>=4.5);
+ assert.equal(colours.get('--tap'),'rgba('+rgb(fill).join(',')+',.18)');
+ const [dark,light]=css.split('[data-scheme="light"]{');
+ for(const [mode,colors] of Object.entries({dark,light})){
+   assert(colors.includes('var(--'+mode+'-accent') && colors.includes('var(--'+mode+'-wave'));
+   const canvas=rgb(colors.match(/--canvas:(#\w{6})/)[1]);
+   const accent=rgb(colours.get('--'+mode+'-accent'));
+   assert(contrast(accent,canvas)>=4.5);
+   assert(contrast(accent,rgb(colors.match(/--surface:(#\w{6})/)[1]))>=4.5);
+   const wave=colours.get('--'+mode+'-wave').match(/rgb\([\d,]+\)/g);
+   assert.equal(wave.length,3);
+   for(const stop of wave)assert(contrast(rgb(stop),canvas)>=3);
  }
 }
 async function test(){
@@ -131,27 +178,38 @@ async function test(){
  assert.equal(get('#status').textContent,'Pairing…');
  pairing.onopen();
  assert.deepEqual(pairing.messages,['pair']);
- assert.equal(colours.get('--desktop-fill'),'#f58243');
- pairing.onmessage({data:'accent:#001122'});
- assert.equal(colours.get('--desktop-fill'),'#f58243');
+ checkTheme('#001fff');
+ pairing.onmessage({data:'appearance:light:#001122'});
+ assert.equal(documentElement.dataset.scheme,'dark');
+ assert.equal(colours.get('--fill'),'#001fff');
  pairing.onmessage({data:'paired:invalid'});
  assert.equal(get('#status').textContent,'Pairing…');
  assert(!peer);
- pairing.onmessage({data:'paired:'+token});
- checkTheme(pairing);
- assert.deepEqual(pairing.messages,['pair','theme','mixer','now','reconnect','name:']);
- pairing.onmessage({data:'named:Device 1'});
- const mixer=data=>pairing.onmessage({data:'mix:'+data});
- // A browser that refuses autoplay must never take over the PC output.
- assert(!html.includes('id="resumeAudio"'));
+ // Pairing alone must never take over PC audio, even if the browser permits it.
+ assert.match(html,/<button id="toggle"[^>]*>Start Stream<\/button>/);
  const element=get('audio'), playElement=element.play;
  let attempted=0;
- element.play=async()=>{attempted++;throw new Error('gesture required')};
- mixer('0:100:100');
+ element.play=async()=>{attempted++};
+ pairing.onmessage({data:'paired:'+token});
+ assert.deepEqual(pairing.messages,['pair','now','reconnect','appearance','name:']);
+ for(const hex of ['#000000','#ffffff','#3584e4','#9141ac','#f58243']){
+   pairing.onmessage({data:'appearance:dark:'+hex});
+   checkTheme(hex);
+ }
+ const palette=new Map(colours);
+ for(const invalid of ['light:#bad','light:red','light:#00eezz','light:#111111;display:none','auto:#ffffff','']){
+   pairing.onmessage({data:'appearance:'+invalid});
+   assert.equal(documentElement.dataset.scheme,'dark');
+   assert.deepEqual(colours,palette);
+ }
+ pairing.onmessage({data:'named:Device 1'});
  await new Promise(resolve=>setImmediate(resolve));
- assert.equal(attempted,1);
- assert.equal(get('#status').textContent,'Paired with Studio-PC');
- assert.equal(get('#toggle').textContent,'Play');
+ assert.equal(attempted,0);
+ assert.equal(outputs,0);
+ assert.equal(get('#status').textContent,'Paired successfully Studio-PC');
+ assert(!get('#nameHome').hidden && get('#remote').hidden);
+ assert(!html.includes('id="outputHint"') && get('#presetHint').hidden);
+ assert.equal(get('#toggle').textContent,'Start Stream');
  assert.equal(socket,pairing);
  assert(!peer && !timers.size && !element.controls);
  element.play=playElement;
@@ -189,7 +247,8 @@ async function test(){
  pairing.onmessage({data:'pong:1'});
  assert.equal(get('#share').checked,false);
  const stats=get('#stats'),showStats=get('#showStats');
- assert(!showStats.checked && stats.hidden);
+ const qualityToggle=get('#showQuality'),statsOption=get('#statsOption');
+ assert(!qualityToggle.checked && get('#quality').hidden && stats.hidden && statsOption.hidden);
  assert(get('#auto').checked);
  const name=get('#deviceName'),home=get('#nameHome'),row=get('#nameRow');
  assert.match(html,/id="deviceName"[^>]*maxlength="32"[^>]*autocomplete="off"/);
@@ -251,6 +310,7 @@ async function test(){
  const session=context.navigator.audioSession;
  assert.equal(session.type,'auto');
  get('#toggle').click();
+ assert(get('#nameHome').hidden && get('.spectrum').hidden);
  assert.equal(session.type,'playback'); // Requested during the tap, before signalling.
  await socket.onopen();
  assert.equal(socket.message,listen('rtc256'));
@@ -273,17 +333,55 @@ async function test(){
  assert.equal(published.artwork[0].src,cover.src);
  assert.equal(get('#status').textContent,'Playing from Studio-PC');
  const controls=get('#remote'),previous=get('#previousTrack'),next=get('#nextTrack'),playPause=get('#playPause');
- const down=get('#volumeDown'),up=get('#volumeUp'),slider=get('#volume'),level=get('#volumeLevel');
+ assert.doesNotMatch(html,/id="volume(?:Down|Up|Label|Level)?"|master volume/i);
+ assert.doesNotMatch(html,/id="mini(?:Track|Title|Artist|Cover)"|Go to now playing/);
+ assert.match(html,/id="seek"[^>]*type="range"/);
  const media=(properties)=>socket.onmessage({data:'media:'+JSON.stringify(properties)});
  const playing={available:true,playing:true,paused:false,toggle:true,next:true,previous:true,error:null};
- assert(!controls.hidden && playPause.disabled && previous.disabled && next.disabled);
+ // Track metadata can arrive before the PC reports a controllable player.
+ assert(controls.hidden && playPause.disabled && previous.disabled && next.disabled);
  assert.equal(socket.message,'media:status');
  assert.equal(get('#toggle').textContent,'Stop Stream');
  const firstStream=socket;
+ await media(playing);
+ assert(!controls.hidden && !playPause.disabled);
  assert(!panel.hidden && !timeline.hidden && !seek.hidden && !seek.disabled && progress.hidden);
  assert.equal(title.textContent,'Moonrise');
  assert.equal(artist.textContent,'The Sunset Duo');
  assert.equal(album.textContent,'Summer');
+ const details=get('#trackDetails'),more=get('#trackToggle'),moreLabel=get('#trackToggleLabel');
+ let transitions=0;
+ details.animate=(_,options)=>{transitions++;assert(options.duration<180)};
+ assert(more.hidden);
+ // An incoming cover or narrower screen can clip the same track after it arrives.
+ const titleLine=title.firstElementChild;
+ const measureLine=(line,available,full)=>{
+   line.firstElementChild.clientWidth=available;
+   line.firstElementChild.scrollWidth=full;
+ };
+ measureLine(titleLine,120,210);details.resize();
+ assert.equal(titleLine.lastElementChild['aria-hidden'],'true');
+ assert.equal(titleLine.lastElementChild.dataset.repeat,track.title);
+ assert.equal(titleLine.textContent,track.title);
+ assert.equal(titleLine.style['--travel'],'-246px');
+ assert.equal(titleLine.style['--duration'],246/32+'s');
+ measureLine(titleLine,180,210);details.resize();
+ assert.equal(titleLine.style['--travel'],'-246px'); // Resizing does not change the loop length.
+ assert(titleLine.classList.scrolling);
+ assert(!more.hidden);
+ more.click();
+ assert(!titleLine.classList.scrolling);
+ assert.equal(more['aria-expanded'],'true');
+ assert.equal(moreLabel.textContent,'Show less');
+ assert.equal(transitions,1);
+ motionPreference.matches=false;
+ measureLine(titleLine,210,210);details.resize();
+ assert(!more.hidden);
+ more.click();
+ assert(more.hidden && more['aria-expanded']==='false');
+ assert(!titleLine.classList.scrolling);
+ assert.equal(transitions,1); // Reduced motion still applies the change synchronously.
+ motionPreference.matches=true;
  assert.equal(get('#trackSource').textContent,'VLC');
  assert.equal(get('#trackState').textContent,'Playing');
  assert.equal(elapsed.textContent,'0:02');
@@ -293,7 +391,9 @@ async function test(){
  clock+=2;progressTick();
  assert.equal(elapsed.textContent,'0:05'); // Extrapolate the media player's rate.
  nowPlaying({...track,playing:false,paused:true,positionMs:5000});
+ assert.equal(title.firstElementChild,titleLine);
  assert.equal(card.playbackState,'paused');
+ assert.equal(transitions,1); // Position and status updates must not replay the transition.
  assert.equal(card.metadata,published); // Progress updates must not reload the cover.
  assert(!progressTick);
  assert.equal(get('#trackState').textContent,'Paused');
@@ -304,6 +404,7 @@ async function test(){
  progressTick();
  assert.equal(elapsed.textContent,'1:36');
  assert.equal(seek.value,'96000');
+ assert.equal(seek.style['--level'],96000*100/track.durationMs+'%');
  assert.equal(seekCount(),0);
  seek.onchange();
  assert.equal(firstStream.message,'media:seek:'+track.id+':96000');
@@ -311,11 +412,57 @@ async function test(){
  assert.equal(seekCount(),1);
  seek.value='24000';seek.oninput();seek.onpointercancel();seek.onchange();
  assert.equal(seek.value,'96000');
+ assert.equal(seek.style['--level'],96000*100/track.durationMs+'%');
  assert.equal(seekCount(),1);
+ // The player may close while a listener is dragging the seek bar.
+ seek.value='42000';seek.oninput();
+ await media({available:false});
+ assert(controls.hidden && !panel.hidden && seek.value==='96000');
+ await media(playing);
+ seek.onchange();
+ assert(!controls.hidden && seekCount()===1);
+ // A stopped player can keep its transport flags, even after the last track.
+ // A later metadata update must not restore controls on its own.
+ await media({...playing,playing:false});
+ nowPlaying(track);
+ assert(controls.hidden && playPause.disabled && previous.disabled && next.disabled);
+ const sent=firstStream.messages.length;
+ playPause.click();next.click();seek.oninput();seek.onchange();
+ assert.equal(firstStream.messages.length,sent);
+ // Seek can be the only usable control. Read-only progress doesn't qualify.
+ const keys=get('.transportKeys');
+ const noKeys={...playing,toggle:false,next:false,previous:false};
+ await media(noKeys);
+ assert(!controls.hidden && keys.hidden && !seek.disabled);
+ nowPlaying({...track,canSeek:false});
+ assert(controls.hidden && !panel.hidden && !progress.hidden);
+ nowPlaying({...track,positionMs:null});
+ assert(controls.hidden);
+ nowPlaying(track);
+ assert(!controls.hidden && keys.hidden);
+ nowPlaying(null);
+ assert(controls.hidden);
+ await media(playing);
+ assert(!controls.hidden && !keys.hidden);
+ const longSource='A very long player name '.repeat(10).trim();
+ const source=get('#trackSource');
+ nowPlaying({...track,source:longSource,title:'Long title '.repeat(20)});
+ source.dir='rtl';
+ measureLine(source.firstElementChild,96,640);details.resize();
+ assert.equal(source.firstElementChild.style['--travel'],'676px');
+ assert(!more.hidden && source.textContent===longSource);
+ more.click();
+ nowPlaying({...track,source:longSource,paused:true,playing:false});
+ assert.equal(more['aria-expanded'],'true');
+ source.dir='ltr';
  seek.onpointerdown();seek.value='55000';seek.oninput();
  const replacement={...track,id:'b'.repeat(32),title:'<img src="art">',album:null,artist:null};
- nowPlaying(replacement);image();seek.value='55001';seek.oninput();seek.onpointerup();seek.onchange();
+ const beforeTrack=transitions;
+ nowPlaying(replacement);assert.equal(transitions,beforeTrack+1);
+ image();seek.value='55001';seek.oninput();seek.onpointerup();seek.onchange();
  assert.equal(seekCount(),1); // Never seek a replacement track.
+ assert(more.hidden && more['aria-expanded']==='false');
+ assert.equal(moreLabel.textContent,'Show more');
  assert(!cover.src && cover.hidden && !artist.textContent && !album.textContent);
  assert.equal(title.textContent,replacement.title);
  assert.equal(card.metadata.title,replacement.title);
@@ -344,6 +491,7 @@ async function test(){
  assert.equal(card.metadata.artwork[0].src,icon);
  assert(!card.metadata.album && !card.metadata.artist);
  assert(panel.hidden && timeline.hidden && !progressTick && !title.textContent && !cover.src);
+ assert(!controls.hidden);
  assert(!seek['aria-valuetext'] && !progress['aria-valuetext']);
  nowPlaying(track);image();
  pairing.onmessage({data:'now:{'});
@@ -355,8 +503,14 @@ async function test(){
  pairing.onmessage({data:'named:Device 1'});
  assert.equal(name.value,'Device 1');
  assert.equal(socket,firstStream);
- pairing.onmessage({data:'accent:#ffcd22'});
- assert.equal(colours.get('--desktop-fill'),'#ffcd22');
+ pairing.onmessage({data:'appearance:dark:#ffcd22'});
+ checkTheme('#ffcd22');
+ pairing.onmessage({data:'appearance:light:#ffcd22'});
+ assert.equal(documentElement.dataset.scheme,'light');
+ assert.equal(get('meta[name="color-scheme"]').content,'light');
+ assert.equal(get('meta[name="theme-color"]').content,'#faf9f6');
+ assert.equal(brush.fillStyle,'#faf9f6');
+ checkTheme('#ffcd22');
  assert.equal(socket,firstStream);
  assert.equal(get('#status').textContent,'Playing from Studio-PC');
  await media(playing);
@@ -366,6 +520,7 @@ async function test(){
  handlers.get('pause')();assert.equal(socket.message,'media:pause');
  playPause.click();assert.equal(socket.message,'media:pause');
  await media({...playing,paused:true,playing:false,previous:false});
+ assert(!controls.hidden);
  assert.equal(get('#status').textContent,'Media paused on Studio-PC');
  assert.equal(playPause['aria-label'],'Play');
  previous.click();assert.equal(socket.message,'media:pause'); // Unavailable actions stay disabled.
@@ -374,66 +529,32 @@ async function test(){
  previous.click();assert.equal(socket.message,'media:previous');
  next.click();assert.equal(socket.message,'media:next');
  await media({...playing,error:'This control is unavailable.'});
+ assert(!controls.hidden);
  assert.match(get('#mediaStatus').textContent,/unavailable/);
+ await media({...noKeys,paused:true,playing:false});
+ assert(controls.hidden && get('#status').textContent==='Media paused on Studio-PC');
+ for(const key of ['toggle','previous','next']){
+   await media({...noKeys,[key]:true});
+   assert(!controls.hidden && !keys.hidden && panel.hidden);
+   await media(noKeys);
+   assert(controls.hidden && playPause.disabled && previous.disabled && next.disabled);
+ }
+ await media({available:true,playing:true});
+ assert(controls.hidden && get('#toggle').textContent==='Stop Stream');
  await media({available:false});
- assert(playPause.disabled && previous.disabled && next.disabled);
- assert.match(get('#mediaStatus').textContent,/media player/);
+ assert(controls.hidden && playPause.disabled && previous.disabled && next.disabled);
  await socket.onmessage({data:'media:not JSON'});
+ assert(controls.hidden);
+ // Discovery continues while hidden, even with track sharing off.
+ context.refreshMedia();
+ assert.equal(socket.message,'media:status');
+ await media(playing);
+ assert(!controls.hidden && !playPause.disabled && panel.hidden);
+ assert.equal(get('#mediaStatus').textContent,'');
  assert.equal(socket,firstStream);
  assert(!peer.closed && socket.readyState===1);
- assert.equal(level.textContent,'100%');
- assert(up.disabled);
- const deviceLevel=get('#deviceLevel');
- assert.match(html,/id="masterLabel">Master volume · All listeners/);
- assert.match(html,/id="volume"[^>]*aria-labelledby="masterLabel"/);
- assert(deviceLevel.hidden && !slider.disabled);
- down.click();assert.equal(pairing.message,'master:1:95');
- assert.equal(level.textContent,'95%');
- slider.value='43';slider.oninput();
- mixer('1:60:95'); // The PC changed the personal setting during a local drag.
- assert.equal(slider.value,'43');
- assert(!deviceLevel.hidden && deviceLevel.textContent.includes('60%'));
- assert.equal(context.initialGain(),'gain:60:');
- mixer('1:45:22'); // Another listener changes master before this page sends.
- assert.equal(slider.value,'43');
- assert.equal(context.initialGain(),'gain:45:');
- slider.value='32';slider.oninput();runTimer(50);
- assert.equal(pairing.message,'master:2:32');
- mixer('1:95:100');
- await socket.onmessage({data:'volume:95'});
- assert.equal(level.textContent,'32%');
- assert.equal(context.initialGain(),'gain:45:');
- const sent=pairing.messages.length;
- mixer('2:32:0');
- assert.equal(get('#status').textContent,'Master volume muted');
- assert(down.disabled && !up.disabled && !slider.disabled);
- mixer('2:0:65');
- assert.equal(get('#status').textContent,'This device is muted on the PC');
- assert.equal(context.initialGain(),'gain:0:');
- assert.equal(slider.value,'65');
- mixer('2:77:125');
- assert.equal(level.textContent,'125%');
- assert.equal(slider['aria-valuetext'],'125%');
- assert(up.disabled && !down.disabled && slider.value==='100');
- mixer('2:77:65'); // Desktop and remote edits keep this page's last ack.
- assert.equal(level.textContent,'65%');
- assert.equal(slider.value,'65');
- for(const invalid of ['1:21:20','3:45:82','2:101:100','2:12:256','2:-1:10','2:10:10:20']){
-   mixer(invalid);
-   assert.equal(slider.value,'65');
-   assert.match(deviceLevel.textContent,/77%/);
- }
- assert.equal(pairing.messages.length,sent); // Incoming desktop events must never loop.
- slider.value='0';slider.onchange();assert.equal(pairing.message,'master:3:0');
- assert(down.disabled && !up.disabled);
- assert.equal(get('#status').textContent,'Master volume muted');
- up.click();assert.equal(pairing.message,'master:4:5');
- assert.equal(context.initialGain(),'gain:77:');
- slider.value='100';slider.onchange();
- assert.equal(pairing.message,'master:5:100');
- mixer('5:100:100');
- assert(deviceLevel.hidden);
- assert(!pairing.messages.some(m=>m.startsWith('level:')));
+ // Media controls work without subscribing to a mixer or changing levels.
+ assert(!pairing.messages.some(m=>/^(mixer$|(?:volume|level|master):)/.test(m)));
  assert(!socket.messages.some(m=>/^(volume|level|master|name):/.test(m)));
  assert.equal(get('#status').textContent,'Playing from Studio-PC');
  assert.equal(get('#toggle').textContent,'Stop Stream');
@@ -441,10 +562,15 @@ async function test(){
  clock+=2;await heartbeat();
  assert(stats.hidden && stats.textContent.includes('WebRTC'));
  const live=socket;
- showStats.checked=true;showStats.onchange();
- assert(!stats.hidden && !get('#share').checked);
+ qualityToggle.checked=true;qualityToggle.onchange();
+ assert(!get('#quality').hidden && !statsOption.hidden && showStats.checked && !stats.hidden);
  showStats.checked=false;showStats.onchange();
- assert(stats.hidden && socket===live && !socket.messages.includes('diag:on'));
+ assert(stats.hidden && !get('#quality').hidden);
+ showStats.checked=true;showStats.onchange();
+ assert(!stats.hidden);
+ qualityToggle.checked=false;qualityToggle.onchange();
+ assert(stats.hidden && get('#quality').hidden && statsOption.hidden);
+ assert(!get('#share').checked && socket===live && !socket.messages.includes('diag:on'));
  const audio=get('audio');
  const activeTrack={};
  peer.ontrack({track:activeTrack,receiver:{}});
@@ -462,40 +588,38 @@ async function test(){
  session.type='auto';
  nowPlaying(track);image();
  assert(!panel.hidden && cover.src);
- mixer('5:41:100');
- slider.value='15';slider.oninput();
  get('#toggle').click();
+ assert(get('#stopPrompt').open && socket===firstStream && socket.readyState===1);
+ get('#cancelStop').click();
+ assert(!get('#stopPrompt').open && !panel.hidden && cover.src);
+ assert.equal(get('#toggle').textContent,'Stop Stream');
+ assert.equal(pairing.readyState,1);
+ stopAndStayPaired();
  nowPlaying(track);image();
  assert.equal(card.metadata,null);
  assert.equal(card.playbackState,'none');
  assert(!handlers.size);
  assert(panel.hidden && !cover.src && !title.textContent && !progressTick);
  assert(!home.hidden);
- assert.equal(pairing.message,'master:6:15'); // Stop flushes the last unsent slider change.
- mixer('5:100:100');
- assert.equal(slider.value,'15');
  assert.equal(session.type,'auto');
- assert.equal(get('#status').textContent,'Paired with Studio-PC');
+ assert.equal(get('#status').textContent,'Paired successfully Studio-PC');
  assert.equal(pairing.readyState,1);
  pairBeat();assert.equal(pairing.message,'ping:2');
  pairing.onmessage({data:'pong:2'});
  assert(controls.hidden && playPause.disabled && firstStream.readyState===3);
  const countAfterStop=firstStream.messages.length;
  const pairCountAfterStop=pairing.messages.length;
- playPause.click();up.click();previous.click();
+ playPause.click();previous.click();
  assert.equal(firstStream.messages.length,countAfterStop);
  assert.equal(pairing.messages.length,pairCountAfterStop);
- assert(!get('#presetHint').hidden && !stats.textContent);
+ assert(get('#presetHint').hidden && !stats.textContent);
  get('#transport').value='adaptive';get('#transport').onchange();
  const guidance=get('#guidance');
  assert.match(guidance.textContent,/foreground/);
  get('#toggle').click();await socket.onopen();
  assert.equal(session.type,'playback');
  delete context.navigator.audioSession;
- assert.equal(socket.message,listen('gain:41:video:ima'));
- mixer('6:41:15');
- assert.equal(slider.value,'15');
- mixer('6:100:100');
+ assert.equal(socket.message,listen('video:ima'));
  assert.equal(get('#musicNote').hidden,false);
  const block=new ArrayBuffer(24+512),header=new DataView(block);
  for(let i=0;i<150;i++){
@@ -504,19 +628,10 @@ async function test(){
    header.setUint32(8,i,true);
    header.setInt16(24,i<40?500:0,true);
    await socket.onmessage({data:block});
-   if(i===30)assert.equal(get('#status').textContent,'Playing from Studio-PC');
-   if(i===43)mixer('6:100:0');
-   if(i===65){
-     assert.equal(get('#status').textContent,'Master volume muted');
-     mixer('6:0:45');
-   }
-   if(i===90){
-     assert.equal(get('#status').textContent,'This device is muted on the PC');
-     mixer('6:100:100');
-   }
+   if(i===30||i===65)assert.equal(get('#status').textContent,'Playing from Studio-PC');
  }
  assert.equal(get('#status').textContent,'Connected · Studio-PC is sending silence');
- assert(!controls.hidden);
+ assert(controls.hidden);
  assert(companion.playing && companion.loop);
  const silence=Buffer.from(companion.src.split(',')[1],'base64');
  assert.equal(silence.readUInt32LE(40),64000);
@@ -533,10 +648,19 @@ async function test(){
  assert.equal(card.metadata.title,track.title);
  context.document.hidden=false;listeners.visibilitychange();
  assert(!panel.hidden && !timeline.hidden && cover.src);
- await media(playing);playPause.click();
+ assert(controls.hidden);
+ await media(playing);
+ assert(!controls.hidden);
+ playPause.click();
  oldNext(); // A stale hardware action cannot affect the new stream.
  assert.equal(socket.message,'media:pause');
  assert.equal(get('#toggle').textContent,'Stop Stream');
+ // A missing status reply hides stale actions without ending the stream.
+ clock+=6;context.refreshMedia();
+ assert(controls.hidden && playPause.disabled && !panel.hidden);
+ assert.equal(socket.message,'media:status');
+ await media(playing);
+ assert(!controls.hidden && !playPause.disabled);
  socket.onclose({code:1006});
  assert(!companion.playing && !companion.src && companion.loaded);
  assert(!card.metadata && !card.position && !handlers.size);
@@ -564,6 +688,7 @@ async function test(){
    assert.equal(get('#codec').value,format);
    assert.equal(get('#buffer').value,delay);
    assert(!get('#auto').checked && get('#'+id).checked);
+   assert(get('#presetHint').hidden && !get('#presetHint').textContent);
    get('#toggle').click();await socket.onopen();
    assert.equal(socket.message,listen(wire));
    assert(!get('#presets').disabled && get('#presetHint').hidden);
@@ -574,8 +699,10 @@ async function test(){
  }
  get('#buffer').value='65';get('#buffer').onchange();
  assert.match(get('#presetHint').textContent,/Custom/);
+ assert(!get('#presetHint').hidden);
  assert(!get('#smooth').checked);
  choose('auto');
+ assert(get('#presetHint').hidden && !get('#presetHint').textContent);
  assert.equal(get('#transport').value,'rtc');
  choose('video');
  get('#eq').checked=true;
@@ -584,10 +711,14 @@ async function test(){
  socket.onclose({code:1006});runTimer(400);await socket.onopen();
  assert.equal(socket.message,listen('resume:eq:video:music'));
  get('#eq').checked=false;get('#eq').onchange();
+ assert.equal(pairing.message,'switch');
+ assert.equal(socket.readyState,1);
+ pairing.onmessage({data:'switch:ready'});
  assert.equal(socket.readyState,3);
  runTimer(100);await socket.onopen();
  assert.equal(socket.message,listen('resume:video:music'));
  consent(true);
+ const switchCount=pairing.messages.filter(m=>m==='switch').length;
  choose('music');choose('smooth');
  context.navigator.audioSession={type:'auto'};
  choose('auto');
@@ -595,6 +726,8 @@ async function test(){
  delete context.navigator.audioSession;
  assert.equal(get('#toggle').textContent,'Cancel');
  assert.equal(timers.size,1);
+ assert.equal(pairing.messages.filter(m=>m==='switch').length,switchCount+1);
+ pairing.onmessage({data:'switch:ready'});
  runTimer(100);await socket.onopen();
  assert.deepEqual(socket.messages,[listen('resume:rtc256'),'diag:on']);
  peer.change('connected');
@@ -602,21 +735,35 @@ async function test(){
  assert(get('#presetHint').hidden && stats.hidden);
  consent(false);
  get('#opus').value='rtc320';get('#opus').onchange();
+ assert(!peer.closed);
+ pairing.onmessage({data:'switch:ready'});
+ assert(peer.closed);
  runTimer(100);await socket.onopen();
  assert.equal(socket.message,listen('resume:rtc320'));
  get('#transport').value='adaptive';get('#transport').onchange();
  get('#codec').value='pcm';get('#codec').onchange();
  get('#buffer').value='125';get('#buffer').onchange();
+ pairing.onmessage({data:'switch:ready'});
  runTimer(100);await socket.onopen();
  assert.equal(socket.message,listen('resume:pcm'));
  socket.onclose({code:4001});
  assert.equal(timers.size,0);
  choose('video');
- assert.equal(get('#toggle').textContent,'Play');
+ assert.equal(get('#toggle').textContent,'Start Stream');
  get('#toggle').click();await socket.onopen();
  choose('music');get('#toggle').click();
+ assert.equal(pairing.message,'switch:cancel');
+ // A delayed confirmation from the cancelled change must not retire a
+ // new playback socket before the desktop has acknowledged this switch.
+ get('#toggle').click();await socket.onopen();
+ choose('smooth');
+ pairing.onmessage({data:'switch:ready'});
+ assert.equal(socket.readyState,1);
+ pairing.onmessage({data:'switch:ready'});
+ assert.equal(socket.readyState,3);
+ get('#toggle').click();
  assert.equal(timers.size,0);
- assert.equal(get('#toggle').textContent,'Play');
+ assert.equal(get('#toggle').textContent,'Start Stream');
  choose('video');
  console.log('Live preset changes, playback settings, private stats, Cancel and desktop Stop passed');
  // Safari can deliver a pause and then a play action when the screen locks
@@ -663,7 +810,7 @@ async function test(){
  safariActions.get('play')?.();
  assert.equal(videoSocket.message,'media:status');
  assert(socket===videoSocket && socket.readyState===1 && outputs===videoOutputs);
- get('#toggle').click();
+ stopAndStayPaired();
  assert.equal(safari.metadata,null);
  assert.deepEqual(writes,[]);
  delete context.navigator.mediaSession;
@@ -688,7 +835,7 @@ async function test(){
      header.setUint32(8,i,true);
      header.setUint32(12,55,true);
      header.setUint32(20,15,true);
-     await socket.onmessage({data});
+     assert.equal(socket.onmessage({data}),undefined,'audio packets do not create promises');
    }
    await heartbeat();
    assert(Math.abs(playedFrames-600*n)<600);
@@ -716,7 +863,7 @@ async function test(){
      await socket.onmessage({data});
      assert.equal(socket.readyState,1);
    }
-   consent(false);get('#toggle').click();
+   consent(false);stopAndStayPaired();
  }
  console.log('Video sync default, retry, short packets, ACKs, all audio formats and timing passed');
  get('#buffer').value='190';get('#buffer').onchange();
@@ -758,7 +905,7 @@ async function test(){
  assert.equal(reports()[1].metrics.page_hidden,false);
  assert.equal(reports()[1].metrics.late_timer_ticks,0);
  assert.equal(reports()[1].metrics.latest_underrun,null);
- consent(false);get('#toggle').click();
+ consent(false);stopAndStayPaired();
  console.log('Smooth, foreground advice, delayed probes and visibility reports passed');
  get('#buffer').value='125';
  for(const mode of ['ima','pcm24','flac','pcm']){
@@ -824,7 +971,7 @@ async function test(){
    assert.equal(reports()[1].metrics.underruns,0);
    assert.equal(reports()[1].metrics.arrival_max_ms,0);
    consent(false);
-   get('#toggle').click();assert.equal(socket.readyState,3);
+   stopAndStayPaired();assert.equal(socket.readyState,3);
    console.log(mode,'timed stream, matched RTT, ACKs, live recovery, diagnostics, visualiser and stop passed');
  }
  get('#toggle').click();socket.onopen();
@@ -837,13 +984,13 @@ async function test(){
  runTimer(400);socket.onopen();assert.equal(socket.message,listen('resume:pcm'));
  socket.onclose({code:4001});
  assert.equal(timers.size,0);
- assert.equal(get('#toggle').textContent,'Play');
+ assert.equal(get('#toggle').textContent,'Start Stream');
  assert.match(get('#status').textContent,/Stopped on PC/);
  get('#toggle').click();socket.onopen();assert.equal(socket.message,listen('pcm'));
  await socket.onmessage({data:'stopped'});
  assert.equal(socket.readyState,3);
  assert.equal(timers.size,0);
- assert.equal(get('#toggle').textContent,'Play');
+ assert.equal(get('#toggle').textContent,'Start Stream');
 
  get('#transport').value='rtc';get('#transport').onchange();
  assert(get('#codec').parentElement.hidden && !get('#opus').parentElement.hidden);
@@ -855,37 +1002,20 @@ async function test(){
    peer.change('connected');await heartbeat();
    assert.equal(get('#toggle').textContent,'Stop Stream');
    assert.match(get('#stats').textContent,new RegExp('WebRTC · Opus · '+rate+' kbps target'));
-   if(mode==='rtc320'){
-     mixer('6:58:100');
-     slider.value='0';slider.oninput();
-   }
-   if(mode==='rtc256')mixer('8:0:100');
    socket.onclose({code:1006});runTimer(400);socket.onopen();
-   const gain=mode==='rtc320'?'gain:58:':mode==='rtc256'?'gain:0:':'';
-   assert.equal(socket.message,listen('resume:'+gain+mode));
-   if(mode==='rtc320'){
+   assert.equal(socket.message,listen('resume:'+mode));
+   if(mode==='rtc')get('#toggle').click(); // The retry is still connecting.
+   else {
      peer.change('connected');
-     assert.equal(pairing.message,'master:7:0');
-     assert.equal(level.textContent,'0%');
-     assert.equal(get('#status').textContent,'Master volume muted');
-     slider.value='100';slider.onchange();
-     assert.equal(pairing.message,'master:8:100');
-     mixer('8:100:100');
+     stopAndStayPaired();
    }
-   if(mode==='rtc256'){
-     peer.change('connected');
-     assert.equal(level.textContent,'100%');
-     assert.equal(get('#status').textContent,'This device is muted on the PC');
-     mixer('8:100:100');
-   }
-   get('#toggle').click();
  }
  get('#toggle').click();socket.onopen();
  await socket.onmessage({data:'stopped'});
  assert(peer.closed);assert.equal(timers.size,0);
- assert.equal(get('#toggle').textContent,'Play');
+ assert.equal(get('#toggle').textContent,'Start Stream');
  console.log('Desktop stop, retry suppression and manual restart passed');
- console.log('Remote media keys, shared master volume, muted reconnects and Stop Stream passed');
+ console.log('Remote media keys, reconnects and Stop Stream without volume controls passed');
  get('#toggle').click();socket.onopen();assert.equal(socket.message,listen('rtc256'));
  const receiver={jitterBufferTarget:null};
  peer.ontrack({track:{},receiver});
@@ -931,7 +1061,7 @@ async function test(){
  runTimer(100);await socket.onopen();
  assert.deepEqual(socket.messages,[listen('resume:pcm'),'diag:on']);
  socket.onclose({code:4001});
- assert.equal(get('#toggle').textContent,'Play');
+ assert.equal(get('#toggle').textContent,'Start Stream');
  assert.equal(timers.size,0);
  consent(false);
  function startRTC(){
@@ -952,7 +1082,7 @@ async function test(){
   assert.equal(peer!==before,delay>=.25);
   assert.equal(socket.messages.filter(m=>m==='resync').length,delay>=.25?1:0);
   assert.equal(reports().length,0);
-  get('#toggle').click();
+  stopAndStayPaired();
  }
  // A slow measurement must never restart a stopped stream.
  bufferSeconds=1;
@@ -963,7 +1093,7 @@ async function test(){
  let resolveQuiet;
  peer.getStats=()=>new Promise(resolve=>{resolveQuiet=resolve});
  const pendingQuiet=quiet();
- get('#toggle').click();resolveQuiet(snapshot);await pendingQuiet;
+ stopAndStayPaired();resolveQuiet(snapshot);await pendingQuiet;
  assert(!socket.messages.includes('resync'));
  assert.equal(timers.size,0);
  console.log('Pause checks preserve healthy audio, clear stale audio and respect Stop');
@@ -1031,17 +1161,17 @@ async function test(){
  peer.change('connected');
  hidePage(true);hidePage(false);
  assert.equal(get('#status').textContent,'Playing from Studio-PC');
- get('#toggle').click();
+ stopAndStayPaired();
  delete context.navigator.audioSession;
  delete context.navigator.mediaSession;
- console.log('Playback session on Play, lock, unlock and reconnect, with browser fallback passed');
+ console.log('Playback session on Start Stream, lock, unlock and reconnect, with browser fallback passed');
  await startRTC();
  peer.ontrack({track:{},receiver:{}});
  peer.change('connected');await heartbeat();
  assert.match(get('#report').textContent,/browser managed/);
  clock+=3;packets+=300;await heartbeat();
  assert.match(get('#report').textContent,/Timer delay 1000 ms/);
- get('#toggle').click();
+ stopAndStayPaired();
  await startRTC();
  peer.ontrack({track:{},receiver:{set jitterBufferTarget(v){throw Error('unsupported')}}});
  runTimer(1800);
@@ -1149,7 +1279,7 @@ async function test(){
  assert.equal(pairing.readyState,1);
  context.window.AudioContext=AudioContext;
  get('#toggle').click();
- assert.equal(get('#status').textContent,'Paired with Studio-PC');
+ assert.equal(get('#status').textContent,'Paired successfully Studio-PC');
  await startRTC();
  peer.change('connected');packets=0;clock+=6;await heartbeat();
  assert(peer.closed);
@@ -1179,6 +1309,7 @@ async function test(){
  assert.equal(pairBeat,null);
  // Back/forward cache restores the page, never the stream or previous token.
  context.window.onpageshow({persisted:true});
+ assert(!get('main').classList.disconnected);
  const restored=socket;
  assert.notEqual(restored,pairing);
  restored.onopen();assert.equal(restored.message,'pair');
@@ -1187,19 +1318,20 @@ async function test(){
  get('#toggle').click();
  token='f'.repeat(32);
  restored.onmessage({data:'paired:'+token});
- assert.deepEqual(restored.messages,['pair','theme','mixer','now','reconnect','name:']);
- restored.onmessage({data:'mix:0:100:100'});
+ assert.deepEqual(restored.messages,['pair','now','reconnect','appearance','name:']);
  restored.onmessage({data:'named:Device 2'});
- stale({data:'mix:0:1:50'});
  stale({data:'named:Study'});
- assert.equal(slider.value,'100');
  assert.equal(name.value,'Device 2');
- restored.onmessage({data:'accent:#4444aa'});
- stale({data:'accent:#ffccdd'});
- assert.equal(colours.get('--desktop-fill'),'#4444aa');
+ restored.onmessage({data:'appearance:dark:#4444aa'});
+ stale({data:'appearance:light:#ffccdd'});
+ assert.equal(documentElement.dataset.scheme,'dark');
+ assert.equal(get('meta[name="color-scheme"]').content,'dark');
+ assert.equal(get('meta[name="theme-color"]').content,'#242321');
+ assert.equal(brush.fillStyle,'#242321');
+ checkTheme('#4444aa');
  assert.equal(restored,socket);
- assert.equal(get('#toggle').textContent,'Play');
- assert.equal(get('#status').textContent,'Paired with Studio-PC');
+ assert.equal(get('#toggle').textContent,'Start Stream');
+ assert.equal(get('#status').textContent,'Paired successfully Studio-PC');
  stale({data:'paired:'+'b'.repeat(32)});
  get('#toggle').click();await socket.onopen();
  assert.equal(socket.message,listen('eq:video:music'));
@@ -1213,21 +1345,21 @@ async function test(){
  assert.equal(socket.readyState,3);
  assert.equal(timers.size,0);
  assert.match(get('#status').textContent,/Disconnected/);
+ assertDisconnected();
  const beforePlay=outputs;
- name.value='Reading room';
  get('#toggle').click();
+ assert(get('main').classList.disconnected && get('#toggle').textContent==='Cancel');
  assert.equal(outputs,beforePlay+1); // Unlock Web Audio in the original gesture.
  const fresh=socket;fresh.onopen();
  assert.deepEqual(fresh.messages,['pair']);
  token='9'.repeat(32);
  fresh.onmessage({data:'paired:'+token});
- assert.deepEqual(fresh.messages,['pair','theme','mixer','now','reconnect','name:Reading room']);
- assert.equal(socket,fresh);
- fresh.onmessage({data:'mix:0:44:75'});
- assert.notEqual(socket,fresh); // Start only after the pending Play tap is paired.
+ assert.deepEqual(fresh.messages,['pair','now','reconnect','appearance','name:']);
+ assert(!get('main').classList.disconnected);
+ assert.notEqual(socket,fresh); // Reconnect and Resume waits for the pairing reply.
  assert.equal(outputs,beforePlay+1);
  await socket.onopen();
- assert.equal(socket.message,listen('gain:44:eq:video:music'));
+ assert.equal(socket.message,listen('eq:video:music'));
  await socket.onmessage({data:'Error: Pairing expired.'});
  assert.equal(fresh.readyState,3);
  assert.equal(socket.readyState,3);
@@ -1237,36 +1369,33 @@ async function test(){
  assert.equal(socket.readyState,3);
  assert.equal(pairBeat,null);
  assert.match(get('#status').textContent,/device slots/);
- assert.equal(get('#toggle').textContent,'Play');
+ assertDisconnected();
  // Losing the pairing while retrying a stream cancels the retry.
  get('#toggle').click();
  const retry=socket;retry.onopen();
  retry.onmessage({data:'paired:'+token});
- assert.deepEqual(retry.messages,['pair','theme','mixer','now','reconnect','name:']);
+ assert.deepEqual(retry.messages,['pair','now','reconnect','appearance','name:']);
  name.value='Bedroom';
  retry.onmessage({data:'named:Device 3'});
  assert.equal(name.value,'Bedroom'); // The reply arrived mid-edit.
  name.onchange();
  assert.equal(retry.message,'name:Bedroom');
  retry.onmessage({data:'named:Bedroom'});
- // A delayed initial snapshot cannot block playback or pair heartbeats.
+ // Reconnect and Resume starts playback as soon as the pairing reply arrives.
+ assert.notEqual(socket,retry);
  pairBeat();assert.equal(retry.message,'ping:1');
  retry.onmessage({data:'pong:1'});
- runTimer(1200);
  await socket.onopen();
  assert.equal(socket.message,listen('eq:video:music'));
- assert(slider.disabled);
- retry.onmessage({data:'mix:0:100:100'});
- assert(!slider.disabled);
  socket.onclose({code:1006});
  assert.equal(get('#toggle').textContent,'Cancel');
  retry.onclose({code:1006});
  assert.equal(pairBeat,null);
  assert.equal(timers.size,0);
- assert.equal(get('#toggle').textContent,'Play');
+ assertDisconnected();
  assert.match(get('#status').textContent,/Disconnected/);
  console.log('Idle pairing, negotiated Opus payloads, token expiry and fresh pairing passed');
- // Either socket can deliver the PC disconnect first. Only a new Play tap
+ // Either socket can deliver the PC disconnect first. Only a new reconnect tap
  // should create a fresh pairing, even during a pending playback retry.
  get('#codec').value='ima';
  let delayedClose;
@@ -1277,19 +1406,21 @@ async function test(){
    assert.deepEqual(page.messages,['pair']);
    token=String(index).repeat(32);
    page.onmessage({data:'paired:'+token});
-   page.onmessage({data:'mix:0:45:100'});
    delayedClose?.({code:4002});
    await socket.onopen();
-   assert.equal(socket.message,listen('gain:45:eq:video:ima'));
+   assert.equal(socket.message,listen('eq:video:ima'));
    await socket.onmessage({data:block});
+   assert(controls.hidden);
+   await media(playing);
    assert(!controls.hidden);
    name.value='Kitchen';name.onchange();
    if(phase==='idle' || phase==='retry'){
      socket.onclose({code:phase==='idle'?4001:1006});
      assert.equal(page.readyState,1);
-     assert.equal(get('#toggle').textContent,phase==='idle'?'Play':'Cancel');
+     assert.equal(get('#toggle').textContent,phase==='idle'?'Start Stream':'Cancel');
    }
    const streamFirst=phase==='stream first';
+   if(phase==='idle')get('#settings').click();
    delayedClose=(streamFirst?page:socket).onclose;
    (streamFirst?socket:page).onclose({code:4002});
    assert.equal(socket.readyState,3);
@@ -1297,22 +1428,21 @@ async function test(){
    assert.equal(pairBeat,null);
    assert.equal(timers.size,0);
    assert.equal(name.value,'');
-   assert(controls.hidden && slider.disabled);
-   assert.equal(slider.value,'100');
-   assert.equal(get('#toggle').textContent,'Play');
-   assert.match(get('#status').textContent,/Disconnected by PC.*Play to pair again/);
+   assert(controls.hidden);
+   assertDisconnected();
+   assert.equal(get('#status').textContent,'Disconnected by PC');
  }
  console.log('PC disconnect while idle, streaming or retrying and manual re-pairing passed');
- console.log('Device names, two-way master volume, personal levels, late mixer replies and Stop Stream passed');
+ console.log('Device names, immediate pairing and Stop Stream passed');
  console.log('Shared now playing, inline artwork, partial tracks, progress, seeking and privacy clearing passed');
- console.log('Light and dark accent contrast, live updates and stale pairing isolation passed');
+ console.log('Live desktop scheme and accent, contrast, motion preferences and stale pairing isolation passed');
  console.log('Diagnostics opt-in, opt-out, reconnect, fresh counters and async cancellation passed');
  console.log('WebRTC jitter buffer, stalled media, disconnect grace, retries and fallback passed');
 }
 async function startupTests(){
  const audio=get('audio'),toggle=get('#toggle');
  const tick=()=>new Promise(resolve=>setImmediate(resolve));
- function fresh({play=async()=>{},hidden=false,adaptive=false,Audio=context.window.AudioContext}={}){
+ function fresh({play=async()=>{},hidden=false,adaptive=false,Audio=context.window.AudioContext,Worker,localStorage}={}){
    audio.play=play;
    get('#transport').value=adaptive?'adaptive':'rtc';
    get('#codec').value='pcm';
@@ -1320,20 +1450,71 @@ async function startupTests(){
    get('#opus').value='rtc256';
    get('#options').open=false;
    const page={...context,window:{AudioContext:Audio},document:{...context.document,hidden},
-     RTCPeerConnection:rtcConstructor};
+     RTCPeerConnection:rtcConstructor,Worker,Blob,URL,localStorage};
    vm.runInNewContext(js,page);
    const pairing=socket;
    pairing.onopen();
-   pairing.onmessage({data:'paired:'+token});
-   pairing.onmessage({data:'named:Device 4'});
-   const ready=()=>pairing.onmessage({data:'mix:0:33:100'});
-   return {pairing,ready,page,close:()=>{page.window.onpagehide();assert(!timers.size)}};
+   const ready=()=>{
+     pairing.onmessage({data:'paired:'+token});
+     pairing.onmessage({data:'named:Device 4'});
+   };
+   const start=()=>{
+     ready();
+     assert.equal(socket,pairing);
+     assert.equal(toggle.textContent,'Start Stream');
+     toggle.click();
+   };
+   return {pairing,ready,start,page,close:()=>{page.window.onpagehide();assert(!timers.size)}};
  }
- const automatic=fresh();
- automatic.ready();
- await tick();
+ // Older pages could enable stats independently of connection quality.
+ const saved=new Map([['anyspeaker.showStats','true']]);
+ const localStorage={getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value)};
+ const old=fresh({localStorage});
+ assert(get('#stats').hidden && get('#quality').hidden && get('#statsOption').hidden);
+ get('#showQuality').checked=true;get('#showQuality').onchange();
+ assert(!get('#stats').hidden && !get('#quality').hidden);
+ get('#showStats').checked=false;get('#showStats').onchange();
+ old.close();
+ const restored=fresh({localStorage});
+ assert(!get('#quality').hidden && get('#stats').hidden && !get('#statsOption').hidden);
+ restored.close();
+ // A quiet stream should leave the canvas idle once the bars have settled.
+ const idle=fresh({adaptive:true});
+ idle.start();await socket.onopen();
+ function render(){
+   const frame=draw;
+   draw=null;chartHeight=0;
+   frame(idle.page.performance.now());
+ }
+ function waveform(char){
+   clock+=.05;
+   socket.onmessage({data:'viz:'+char.repeat(40)});
+ }
+ render();
+ for(let i=0;i<200;i++)waveform('!');
+ assert.equal(draw,null);
+ idle.page.colourCanvas();render();
+ assert.equal(draw,null);
+ idle.page.document.hidden=true;
+ idle.page.colourCanvas();render();
+ idle.page.document.hidden=false;
+ waveform('!');render();
+ assert.equal(draw,null);
+ waveform('{');render();
+ assert(chartHeight>60);
+ for(let i=0;i<40;i++){
+   waveform('!');
+   if(draw)render();
+ }
+ assert(chartHeight<1);
+ assert.equal(draw,null);
+ waveform('{');render();
+ assert(chartHeight>60);
+ idle.close();
+ const initial=fresh();
+ initial.start();
  await socket.onopen();
- assert.equal(socket.message,listen('resume:gain:33:rtc256'));
+ assert.equal(socket.message,listen('rtc256'));
  assert.equal(peer.config.bundlePolicy,'max-bundle');
  assert.equal(peer.config.iceServers.length,0);
  const fallback=get('#fallback'),rtcNote=get('#rtcNote');
@@ -1354,15 +1535,15 @@ async function startupTests(){
  assert(clip.subarray(44).every(value=>value===128));
  const first=socket;
  first.onclose({code:4001});
- automatic.ready();
- assert.equal(toggle.textContent,'Play');
+ initial.ready();
+ assert.equal(toggle.textContent,'Start Stream');
  assert.equal(socket,first); // No second automatic attempt after PC Stop.
- automatic.close();
+ initial.close();
  assert(!audio.loop && !audio.src);
 
  // Safari can suspend every new AudioContext made outside the initial tap.
  // A stalled handshake and a socket close racing the retry must keep the
- // first, unlocked output, the mixer gain, and the paired page.
+ // first unlocked output and the paired page.
  let inTap=false,opened=0,closed=0;
  class GestureAudio extends context.window.AudioContext {
    constructor(){super();opened++;this.state=inTap?'running':'suspended'}
@@ -1376,7 +1557,7 @@ async function startupTests(){
  slow.ready();
  await socket.onopen();
  const negotiating=socket;
- assert.equal(negotiating.message,listen('gain:33:rtc256'));
+ assert.equal(negotiating.message,listen('rtc256'));
  peer.change('disconnected');
  assert.equal(get('#status').textContent,'Connecting…');
  runTimer(1800);
@@ -1391,7 +1572,7 @@ async function startupTests(){
  for(const error of ['Device already streaming.', 'Restoring PC audio.', null]){
    runTimer(error==='Device already streaming.'?100:150);
    await socket.onopen();
-   assert.equal(socket.message,listen('resume:gain:33:pcm'));
+   assert.equal(socket.message,listen('resume:pcm'));
    if(error)await socket.onmessage({data:'Error: '+error});
  }
  assert.equal(opened,1);
@@ -1400,7 +1581,7 @@ async function startupTests(){
  await socket.onmessage({data:new ArrayBuffer(20+4096)});
  assert.equal(toggle.textContent,'Stop Stream');
  assert(!fallback.hidden && fallback.textContent.includes('WebRTC timed out'));
- toggle.click();
+ stopAndStayPaired();
  assert(fallback.hidden && rtcNote.hidden);
  assert.equal(closed,1);
  slow.close();
@@ -1410,7 +1591,7 @@ async function startupTests(){
  // A network timeout alone cannot tell us whether a firewall is involved.
  for(const failure of ['timeout','failed','pc']){
    const test=fresh();
-   test.ready();await tick();await socket.onopen();
+   test.start();await socket.onopen();
    await socket.onmessage({data:'v=0\r\n'});
    if(failure==='timeout')runTimer(1800);
    if(failure==='failed')peer.change('failed');
@@ -1419,7 +1600,7 @@ async function startupTests(){
      failure==='failed'?[]:['rtc:timeout']);
    assert(!test.pairing.messages.includes('rtc:timeout'));
    runTimer(100);await socket.onopen();
-   assert.equal(socket.message,listen('resume:gain:33:pcm'));
+   assert.equal(socket.message,listen('resume:pcm'));
    await socket.onmessage({data:new ArrayBuffer(20+4096)});
    assert.equal(toggle.textContent,'Stop Stream');
    assert(!socket.messages.includes('rtc:timeout'));
@@ -1442,7 +1623,7 @@ async function startupTests(){
 
  for(const stage of ['securing','hidden','manual']){
    const test=fresh();
-   test.ready();await tick();await socket.onopen();
+   test.start();await socket.onopen();
    await socket.onmessage({data:'v=0\r\n'});
    if(stage==='securing')peer.iceConnectionState='connected';
    if(stage==='hidden')test.page.document.hidden=true;
@@ -1457,24 +1638,70 @@ async function startupTests(){
  background.ready();
  await tick();
  assert.equal(socket,background.pairing);
+ background.page.document.hidden=false;
+ listeners.visibilitychange();
+ await tick();
+ assert.equal(socket,background.pairing);
+ assert.equal(toggle.textContent,'Start Stream');
+ toggle.click();
+ await socket.onopen();
+ assert.equal(socket.message,listen('rtc256'));
+ const started=socket;
+ socket.onclose({code:4001});
+ background.page.document.hidden=true;
+ listeners.visibilitychange();
+ background.page.document.hidden=false;
+ listeners.visibilitychange();
+ await tick();
+ assert.equal(socket,started);
+ assert.match(get('#status').textContent,/Stopped on PC/);
  background.close();
+
+ // Neither a tap elsewhere on the page nor changing a setting implies consent to start.
+ for(const adaptive of [false,true]){
+   let prepared=0;
+   const before=outputs;
+   const waiting=fresh({adaptive,play:async()=>{prepared++}});
+   const tap={isTrusted:true,target:{closest:()=>null}};
+   get('main').onclick?.(tap);
+   waiting.ready();
+   get('main').onclick?.(tap);
+   get('#auto').onclick?.(tap);
+   get('#music').checked=true;
+   get('#music').onchange(tap);
+   get('#eq').checked=true;
+   get('#eq').onchange(tap);
+   await tick();
+   assert.equal(outputs,before);
+   assert.equal(prepared,0);
+   assert.equal(socket,waiting.pairing);
+   assert.equal(toggle.textContent,'Start Stream');
+   waiting.page.window.AudioContext=class extends context.window.AudioContext {
+     createOscillator(){return {connect:node=>node,start(){},stop(){this.onended()}}}
+     createGain(){return {gain:{},connect(){}}}
+   };
+   get('#test').click();
+   assert.equal(outputs,before+1);
+   assert.equal(socket,waiting.pairing);
+   assert.equal(toggle.textContent,'Start Stream');
+   waiting.close();
+ }
 
  const cancelled=fresh();
  toggle.click();toggle.click();
  cancelled.ready();
  await tick();
  assert.equal(socket,cancelled.pairing);
- assert.equal(toggle.textContent,'Play');
+ assert.equal(toggle.textContent,'Start Stream');
  cancelled.close();
 
  let allow;
  const pending=fresh({play:()=>new Promise(resolve=>{allow=resolve})});
- pending.ready();
+ pending.start();
  audio.play=async()=>{};
- toggle.click();
  await socket.onopen();
  const manual=socket;
- assert.equal(manual.message,listen('gain:33:rtc256'));
+ assert.equal(manual.message,listen('rtc256'));
  allow();
  await tick();
  assert.equal(socket,manual);
@@ -1493,22 +1720,16 @@ async function startupTests(){
  await tick();
  assert.equal(manual.readyState,3);
  assert.equal(pending.pairing.readyState,1);
- assert.equal(toggle.textContent,'Play');
+ assert.equal(toggle.textContent,'Start Stream');
  assert(!audio.controls);
  pending.close();
 
  // Some phones accept the silent WAV during a tap but require another
  // gesture with the *incoming stream* already attached to the element.
  const blocked=async()=>{throw new DOMException('Tap required','NotAllowedError')};
- for(const action of ['play','automatic','timeout','stop','replace','pending']){
-   const page=action==='automatic'?fresh():fresh({play:blocked});
-   page.ready();
-   await tick();
-   if(action!=='automatic'){
-     assert.equal(socket,page.pairing);
-     audio.play=async()=>{};
-     toggle.click();
-   }
+ for(const action of ['play','no-context','timeout','stop','replace','pending']){
+   const page=fresh(action==='no-context'?{Audio:null}:{});
+   page.start();
    await socket.onopen();
    const streamSocket=socket, active=peer;
    audio.paused=true;
@@ -1523,9 +1744,10 @@ async function startupTests(){
    if(action!=='timeout')peer.change('connected');
    peer.change('disconnected');
    peer.change('connected');
-   assert.equal(toggle.textContent,'Play');
-   assert.match(get('#status').textContent,/Tap Play/);
-   if(action==='play'||action==='automatic'){
+   assert.equal(toggle.textContent,'Start Stream');
+   assert.equal(get('#status').textContent,'Tap Start Stream to try again.');
+   assert(get('.spectrum').hidden);
+   if(action==='play'||action==='no-context'){
      audio.play=async()=>{audio.paused=false};
      toggle.click();
      assert.equal(audio.paused,false);
@@ -1535,7 +1757,13 @@ async function startupTests(){
      await tick();
      assert.equal(toggle.textContent,'Stop Stream');
      assert.equal(get('#status').textContent,'Playing from Studio-PC');
-     toggle.click();
+     assert.equal(get('.spectrum').hidden,false);
+     await socket.onmessage({data:'media:{"available":true,"paused":true}'});
+     assert(get('.spectrum').hidden);
+     await socket.onmessage({data:'media:{"available":true,"playing":true}'});
+     assert.equal(get('.spectrum').hidden,false);
+     stopAndStayPaired();
+     assert(get('.spectrum').hidden);
    }else if(action==='replace'){
      audio.play=async()=>{audio.paused=false};
      peer.ontrack({track:{},receiver:{}});
@@ -1543,7 +1771,7 @@ async function startupTests(){
      await tick();
      assert.equal(toggle.textContent,'Stop Stream');
      assert(!active.closed);
-     toggle.click();
+     stopAndStayPaired();
    }else if(action==='pending'){
      audio.play=()=>new Promise(()=>{});
      toggle.click();
@@ -1553,40 +1781,103 @@ async function startupTests(){
    else await socket.onmessage({data:'stopped'});
    assert(active.closed && streamSocket.readyState===3);
    assert.equal(page.pairing.readyState,1);
-   assert.equal(toggle.textContent,'Play');
+   assert.equal(toggle.textContent,'Start Stream');
    assert(!timers.size);
    page.close();
  }
  console.log('WebRTC permission retry on the attached track, timeout and PC Stop passed');
 
  const adapted=fresh({adaptive:true});
- adapted.ready();
+ adapted.start();
  await socket.onopen();
- assert.equal(socket.message,listen('resume:gain:33:pcm'));
+ assert.equal(socket.message,listen('pcm'));
  adapted.close();
+ console.log('Manual Start Stream, idle controls, cancellation and stale media callbacks passed');
 
- let paused;
- const suspended=fresh({adaptive:true,Audio:class extends context.window.AudioContext {
-   constructor(){super();paused=this}
-   state='suspended';
-   resume(){return new Promise(()=>{})}
- }});
- suspended.ready();
- const late=paused.onstatechange;
- runTimer(1500);
- paused.state='running';late();
- assert.equal(socket,suspended.pairing);
- assert.equal(toggle.textContent,'Play');
- suspended.close();
- console.log('Autoplay, blocked output, explicit stops, cancelled startup and stale media callbacks passed');
+ for(const action of ['disconnect','pc','escape']){
+   const p=fresh({adaptive:true});
+   p.start();await socket.onopen();
+   await socket.onmessage({data:new ArrayBuffer(20+4096)});
+   const stream=socket,prompt=get('#stopPrompt');
+   assert.equal(toggle.getAttribute('aria-haspopup'),'dialog');
+   toggle.click();
+   assert(prompt.open && stream.readyState===1 && p.pairing.readyState===1);
+   assert.equal(get('#deviceName').value,'Device 4');
+   if(action==='disconnect'){
+     get('#stopDisconnect').click();
+     assert.equal(p.pairing.readyState,3);
+     assert.equal(stream.readyState,3);
+     assert.equal(get('#deviceName').value,'');
+     assert.equal(get('#status').textContent,'Disconnected');
+     assertDisconnected();
+     toggle.click();
+     const cancelled=socket;
+     cancelled.onopen();
+     const staleReply=cancelled.onmessage;
+     toggle.click();
+     staleReply({data:'paired:'+token});
+     assert.equal(cancelled.readyState,3);
+     assertDisconnected();
+     toggle.click();
+     socket.onclose({code:1006});
+     assertClosed();
+   }else if(action==='pc'){
+     await stream.onmessage({data:'stopped'});
+     assert(!prompt.open && stream.readyState===3);
+     get('#stopDisconnect').click(); // A late confirmation must not remove this pairing.
+     assert.equal(p.pairing.readyState,1);
+     assert.match(get('#status').textContent,/Stopped on PC/);
+   }else{
+     prompt.oncancel();prompt.close();
+     assert(stream.readyState===1 && p.pairing.readyState===1);
+     stopAndStayPaired();
+     assert(stream.readyState===3 && p.pairing.readyState===1);
+     assert(!get('main').classList.disconnected && toggle.textContent==='Start Stream');
+     assert.equal(get('#deviceName').value,'Device 4');
+   }
+   assert(!prompt.open);
+   assert(!toggle.getAttribute('aria-haspopup'));
+   p.close();
+ }
+ console.log('Stop confirmation, cancellation, desktop stop and explicit device disconnect passed');
+
+ // A retiring server or a failed manual reconnect needs a new scan. Even
+ // a stale click or a back/forward cache restore must not retry this page.
+ for(const action of ['quit','policy','timeout','expired']){
+   const p=fresh({adaptive:true});
+   p.start();await socket.onopen();
+   const stream=socket;
+   if(action==='quit'||action==='policy'){
+     p.pairing.onclose({code:action==='quit'?1001:1008});
+   }else{
+     p.pairing.onclose({code:4002});
+     assertDisconnected();
+     toggle.click();
+     assert.equal(get('#status').textContent,'Reconnecting…');
+     socket.onopen();
+     if(action==='timeout'){clock+=10;pairBeat()}
+     else socket.onmessage({data:'Error: Pairing expired.'});
+   }
+   assertClosed();
+   assert.equal(stream.readyState,3);
+   const last=socket;
+   toggle.click();
+   p.page.window.ononline();
+   p.page.window.onpagehide();
+   p.page.window.onpageshow({persisted:true});
+   assert.equal(socket,last);
+   assertClosed();
+   p.close();
+ }
+ console.log('Closed links request a new QR scan without a reconnect loop');
 
  // Only the in-memory ticket can restore an interrupted pairing. A Stop,
  // manual cancellation, expired ticket or hidden page must end the retry.
  const ticket='a'.repeat(32),rotated='c'.repeat(32),rejoined='b'.repeat(32);
  for(const action of ['join','cancel','expired','timeout','hidden','stop','idle','heartbeat','clean-expiry','audio-first']){
    const p=fresh({adaptive:true});
+   p.start();
    p.pairing.onmessage({data:'reconnect:'+ticket});
-   p.ready();
    await socket.onopen();
    const stream=socket,unlocked=outputs;
    const stale=p.pairing.onmessage;
@@ -1598,7 +1889,7 @@ async function startupTests(){
    else p.pairing.onclose({code:action==='clean-expiry'?1000:1006});
    assert.equal(stream.readyState,3);
    if(action==='stop'||action==='idle'){
-     assert.equal(toggle.textContent,'Play');
+     assertDisconnected();
      assert(!timers.size);
      p.close();
      continue;
@@ -1614,14 +1905,13 @@ async function startupTests(){
      const pairing=socket;
      pairing.onopen();
      pairing.onmessage({data:'paired:'+rejoined});
-     assert.deepEqual(pairing.messages,['rejoin:'+ticket,'theme','mixer','now','reconnect']);
+     assert.deepEqual(pairing.messages,['rejoin:'+ticket,'now','reconnect','appearance']);
+     stale({data:'named:Wrong device'});
      assert.equal(get('#deviceName').value,'Device 4');
-     stale({data:'mix:0:2:15'});
-     assert.equal(pairing,socket);
+     assert.notEqual(pairing,socket);
      pairing.onmessage({data:'reconnect:'+rotated});
-     pairing.onmessage({data:'mix:0:21:85'});
      await socket.onopen();
-     assert.equal(socket.message,'listen:'+rejoined+':resume:gain:21:pcm');
+     assert.equal(socket.message,'listen:'+rejoined+':resume:pcm');
      assert.equal(outputs,unlocked);
      pairing.onclose({code:1006});
      runTimer(1000);
@@ -1634,7 +1924,7 @@ async function startupTests(){
    else toggle.click();
    p.page.window.ononline();
    assert(!timers.size);
-   assert.equal(toggle.textContent,'Play');
+   assertDisconnected();
    assert.equal(socket.readyState,3);
    assert(!socket.messages.includes('pair'));
    p.close();
@@ -1642,7 +1932,7 @@ async function startupTests(){
  console.log('Bounded Wi-Fi rejoin, ticket rotation, stale sockets, Cancel and PC Stop passed');
 
  const synchronised=fresh({adaptive:true}),sync=get('#syncDevices'),trim=get('#trim');
- synchronised.ready();
+ synchronised.start();
  await socket.onopen();
  const outputCount=outputs;
  trim.value='5';
@@ -1650,8 +1940,9 @@ async function startupTests(){
  sync.checked=true;sync.onchange();
  assert(get('#transport').disabled && get('#codec').disabled && get('#buffer').disabled);
  assert.equal(get('#buffer').value,'250');
+ synchronised.pairing.onmessage({data:'switch:ready'});
  runTimer(100);await socket.onopen();
- assert.deepEqual(socket.messages,[listen('resume:gain:33:sync:eq:pcm'),'clock:1']);
+ assert.deepEqual(socket.messages,[listen('resume:sync:eq:pcm'),'clock:1']);
  assert.equal(outputs,outputCount);
  const firstTime=clock;
  const pcm=async i=>{
@@ -1673,7 +1964,7 @@ async function startupTests(){
  assert(quality.hidden && !showQuality.checked);
  showQuality.checked=true;showQuality.onchange();
  await heartbeat();
- assert(!quality.hidden && quality.dataset.grade==='Good');
+ assert(!quality.hidden && !get('#stats').hidden && quality.dataset.grade==='Good');
  assert.match(get('#report').textContent,/Estimated scheduling error/);
  assert.match(get('#report').textContent,/Adjustment 5 ms/);
  clock+=2;await heartbeat();
@@ -1689,18 +1980,19 @@ async function startupTests(){
  sync.checked=false;sync.onchange();
  assert.equal(get('#buffer').value,'125');
  assert(!get('#transport').disabled && !get('#codec').disabled);
+ synchronised.pairing.onmessage({data:'switch:ready'});
  runTimer(100);await socket.onopen();
  assert.equal(outputs,outputCount);
- assert.deepEqual(socket.messages,[listen('resume:gain:33:eq:pcm')]);
+ assert.deepEqual(socket.messages,[listen('resume:eq:pcm')]);
  synchronised.close();
  console.log('Shared clock, trim, compatible output reuse, live quality and low power mode passed');
 
  for(const mode of ['rtc256','rtc','fixed256','rtc320']){
    const rtc=fresh();
    get('#opus').value=mode;
-   rtc.ready();await tick();
+   rtc.start();
    await socket.onopen();
-   assert.equal(socket.message,listen('resume:gain:33:'+(mode==='fixed256'?'rtc256':mode)));
+   assert.equal(socket.message,listen(mode==='fixed256'?'rtc256':mode));
    peer.change('connected');
    const interval=async loss=>{
      clock+=2;packets+=200-loss;rx.packetsLost+=loss;await heartbeat();
@@ -1728,5 +2020,141 @@ async function startupTests(){
    rtc.close();
  }
  console.log('Auto Opus backoff and recovery, PC acknowledgement and fixed-rate controls passed');
+
+ // The page must keep ownership of pairing, user gestures and desktop Stop
+ // decisions even when the audio socket runs in a separate thread.
+ let backgroundSocket;
+ class FakeWorker {
+   constructor(url){
+     assert.match(url,/^blob:/);
+     backgroundSocket=this;
+   }
+   messages=[];
+   postMessage(data){assert(!this.terminated);this.messages.push(data)}
+   emit(data){this.onmessage({data})}
+   terminate(){this.terminated=true}
+ }
+ // Closing an Adaptive worker also closes its WebSocket. Keep it alive
+ // until the pairing socket confirms the desktop will hold the route.
+ for(const action of ['ready','timeout','cancel']){
+   const test=fresh({adaptive:true,Worker:FakeWorker});
+   test.start();
+   const worker=backgroundSocket;
+   worker.emit({open:true});
+   get('#music').checked=true;
+   get('#music').onchange();
+   assert.equal(test.pairing.message,'switch');
+   assert(!worker.terminated);
+   if(action==='ready'){
+     test.pairing.onmessage({data:'switch:ready'});
+     assert(worker.terminated);
+     runTimer(100);
+     assert.notEqual(backgroundSocket,worker);
+     backgroundSocket.emit({open:true});
+     assert.equal(backgroundSocket.messages[1],listen('resume:flac'));
+   }else{
+     if(action==='timeout')runTimer(2000);
+     else toggle.click();
+     assert(worker.terminated);
+     assert.equal(test.pairing.message,'switch:cancel');
+     test.pairing.onmessage({data:'switch:ready'});
+     assert.equal(timers.size,0);
+     assert.equal(toggle.textContent,'Start Stream');
+   }
+   test.close();
+ }
+ for(const action of ['stop','disconnect','crash','timeout','error','blocked','cancel','invalid']){
+   const test=fresh({adaptive:true,Worker:FakeWorker});
+   test.start();
+   const worker=backgroundSocket;
+   assert.equal(socket,test.pairing);
+   assert.equal(worker.messages[0].url,'ws://localhost:8090/mock-stream');
+   assert.equal(worker.messages[0].format,'pcm');
+   if(['timeout','error','blocked'].includes(action)){
+     if(action==='timeout')runTimer(2000);
+     else if(action==='blocked')worker.emit({closed:1006});
+     else worker.onerror();
+     assert(worker.terminated);
+     await socket.onopen();
+     assert.equal(socket.message,listen('pcm'));
+     socket.onmessage({data:new ArrayBuffer(20+4096)});
+     assert.equal(socket.message,'ack:0');
+     worker.emit({closed:4002}); // Late startup events cannot stop the fallback.
+     assert.equal(toggle.textContent,'Stop Stream');
+   }else if(action==='cancel'){
+     toggle.click();
+     worker.emit({open:true});
+     assert.equal(worker.messages.length,1);
+     assert.equal(toggle.textContent,'Start Stream');
+   }else{
+     worker.emit({open:true});
+     assert.equal(worker.messages[1],listen('pcm'));
+     for(let seq=0;seq<4;seq++)worker.emit({
+       samples:new Int16Array(960),sound:true,byteLength:1940,flightMs:10,
+       seq,skipped:0,pcMs:seq*10,dispatchMs:0,ageMs:null,decodedAt:clock*1000+2990+seq
+     });
+     assert.equal(toggle.textContent,'Stop Stream');
+     assert.equal(worker.messages.at(-1).consumed,1920);
+     probe();beat();
+     assert.match(get('#report').textContent,/Web Worker · Longest wait for page 10 ms/);
+     assert(!worker.messages.some(m=>typeof m==='string'&&m.startsWith('ack:')));
+     if(action==='crash'){
+       worker.onerror();
+       runTimer(400);await socket.onopen();
+       assert.equal(socket.message,listen('resume:pcm'));
+       worker.emit({invalid:true});
+       assert.equal(socket.readyState,1);
+     }else{
+       if(action==='invalid')worker.emit({invalid:true});
+       else worker.emit({closed:action==='stop'?4001:4002});
+       if(action==='disconnect')assertDisconnected();
+       else assert.equal(toggle.textContent,'Start Stream');
+       assert.equal(test.pairing.readyState,action==='disconnect'?3:1);
+       assert.equal(timers.size,0);
+     }
+   }
+   assert(worker.terminated);
+   test.close();
+ }
+ // The module loads on the private page. A missing decoder still selects
+ // IMA, while a browser that cannot clone a module keeps Opus on the page.
+ for(const action of ['missing','clone','cancel']){
+   fetchMode=action==='missing'?'fail':'wait';
+   const test=fresh({adaptive:true,Worker:class extends FakeWorker {
+     postMessage(data){
+       if(data.module && action==='clone')throw Error('Cannot clone WebAssembly.Module');
+       super.postMessage(data);
+     }
+   }});
+   const codecs=vm.runInContext('pageCodecs',test.page),load=codecs.loadMusicModule;
+   let loading;
+   codecs.loadMusicModule=()=>loading=load();
+   get('#codec').value='music';
+   test.start();
+   const worker=backgroundSocket;
+   if(action==='missing'){
+     await tick();
+     assert.equal(worker.messages[0].format,'ima');
+     worker.emit({open:true});
+     assert.equal(worker.messages[1],listen('ima'));
+     assert(!get('#musicNote').hidden);
+   }else{
+     if(action==='cancel')toggle.click();
+     finishLoad();
+     await loading;
+     await tick();
+     if(action==='clone'){
+       assert(worker.terminated);
+       await socket.onopen();
+       assert.equal(socket.message,listen('music'));
+     }else{
+       assert(worker.terminated && !worker.messages.length);
+       assert.equal(socket,test.pairing);
+     }
+   }
+   test.close();
+ }
+ fetchMode='ok';
+ console.log('Worker startup, credit return, crash recovery, cancellation and desktop Stop passed');
 }
 test().then(startupTests).catch(e=>{console.error(e);process.exitCode=1})

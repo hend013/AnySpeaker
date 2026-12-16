@@ -7,12 +7,86 @@ const mediaView = (() => {
   const album = document.querySelector('#trackAlbum'), timeline = document.querySelector('#timeline');
   const elapsed = document.querySelector('#elapsed'), duration = document.querySelector('#duration');
   const seek = document.querySelector('#seek'), progress = document.querySelector('#progress');
+  const details = document.querySelector('#trackDetails');
+  const toggle = document.querySelector('#trackToggle'), toggleLabel = document.querySelector('#trackToggleLabel');
+  const fields = [source, title, artist, album];
+  const motion = window.matchMedia?.('(prefers-reduced-motion: no-preference)');
   let track, ticker, preview, dragging;
+  let expanded = false, measure = false;
 
   function text(node, value) {
     const label = typeof value === 'string' ? value.trim() : '';
-    if (node.textContent !== label) node.textContent = label;
+    if (node.textContent === label) return;
+    if (fields.includes(node)) {
+      // Keep the same line (and its animation) across position updates.
+      if (label) {
+        const line = document.createElement('span');
+        line.className = 'trackLine';
+        const original = document.createElement('span');
+        original.textContent = label;
+        // The visual repeat must not double the accessible name, copied
+        // text or the metadata read from textContent by the lock screen.
+        const repeat = document.createElement('span');
+        repeat.setAttribute('aria-hidden', 'true');
+        repeat.dataset.repeat = label;
+        line.append(original, repeat);
+        node.replaceChildren(line);
+      } else node.replaceChildren();
+      measure = true;
+    } else {
+      node.textContent = label;
+      if (node === state) measure = true;
+    }
   }
+
+  function checkOverflow() {
+    if (panel.hidden) return;
+    let clipped = false;
+    for (const field of fields) {
+      const line = field.firstElementChild;
+      if (!line) continue;
+      // Measure just the original, independent of the repeat and translation.
+      const original = line.firstElementChild;
+      const width = original.scrollWidth;
+      const scroll = !expanded && original.clientWidth > 0 && width > original.clientWidth + 1;
+      if (scroll) {
+        clipped = true;
+        // End exactly where the next copy starts, with a short reading gap.
+        const distance = width + 36;
+        const direction = getComputedStyle(field).direction === 'rtl' ? 1 : -1;
+        line.style.setProperty('--travel', direction * distance + 'px');
+        line.style.setProperty('--duration', distance / 32 + 's');
+      }
+      line.classList.toggle('scrolling', scroll);
+    }
+    if (!expanded) toggle.hidden = !clipped;
+    measure = false;
+  }
+
+  function expand(open) {
+    expanded = open;
+    panel.classList.toggle('expanded', open);
+    toggle.setAttribute('aria-expanded', String(open));
+    toggleLabel.textContent = open ? 'Show less' : 'Show more';
+  }
+  // Track changes can hide and restore the same panel within one frame.
+  // Leave periodic position and metadata refreshes completely still.
+  function revealDetails() {
+    if (!motion?.matches || document.hidden || panel.hidden) return;
+    details.animate?.([{opacity: .35, transform: 'translateY(3px)'}, {opacity: 1, transform: 'none'}],
+        {duration: 140, easing: 'ease-out'});
+  }
+  toggle.onclick = () => {
+    expand(!expanded);
+    checkOverflow();
+    revealDetails();
+  };
+  // Artwork, rotation and font changes can resize the column between snapshots.
+  if (typeof ResizeObserver === 'function') {
+    const observer = new ResizeObserver(checkOverflow);
+    observer.observe(details);
+    observer.observe(source);
+  } else window.addEventListener?.('resize', checkOverflow);
 
   function time(ms) {
     const seconds = Math.floor(ms / 1000);
@@ -28,6 +102,7 @@ const mediaView = (() => {
     if (!track.durationMs) return;
     const bar = seek.disabled ? progress : seek;
     if (!preview) bar.value = String(ms);
+    if (bar === seek) seek.style.setProperty('--level', ms * 100 / track.durationMs + '%');
     const description = label + ' of ' + duration.textContent;
     if (bar.getAttribute('aria-valuetext') !== description)
       bar.setAttribute('aria-valuetext', description);
@@ -41,8 +116,8 @@ const mediaView = (() => {
   }
 
   function publish() {
-    lockScreen.update(title.textContent, artist.textContent, album.textContent,
-        cover.hidden ? null : cover.getAttribute('src'));
+    const image = cover.hidden ? null : cover.getAttribute('src');
+    lockScreen.update(title.textContent, artist.textContent, album.textContent, image);
   }
 
   function show() {
@@ -50,6 +125,7 @@ const mediaView = (() => {
     if (!track || !connectedControls()) return;
     lockScreen.playback(track.paused);
     panel.hidden = false;
+    if (measure) checkOverflow();
     const known = track.positionMs !== null;
     const range = known && !!track.durationMs;
     timeline.hidden = !known && !track.durationMs;
@@ -58,6 +134,7 @@ const mediaView = (() => {
     seek.disabled = seek.hidden = !range || !track.canSeek;
     progress.hidden = !range || !seek.disabled;
     if (seek.disabled) preview = null;
+    updateMediaBar();
     if (range && Number(seek.max) !== track.durationMs) seek.max = progress.max = track.durationMs;
     tick();
     if (!ticker && known && track.rate) ticker = setInterval(tick, 250);
@@ -72,8 +149,10 @@ const mediaView = (() => {
     ticker = track = preview = null;
     if (dragging) dragging = 'cancelled';
     panel.hidden = timeline.hidden = cover.hidden = true;
+    if (expanded) expand(false);
+    toggle.hidden = true;
     cover.removeAttribute('src');
-    for (const node of [state, source, title, artist, album, elapsed, duration]) text(node, '');
+    for (const node of [...fields, state, elapsed, duration]) text(node, '');
     for (const bar of [seek, progress]) {
       bar.hidden = true;
       bar.value = 0;
@@ -81,7 +160,10 @@ const mediaView = (() => {
       bar.removeAttribute('aria-valuetext');
     }
     seek.disabled = true;
-    if (!replacing) publish();
+    if (!replacing) {
+      publish();
+      updateMediaBar();
+    }
   }
 
   function update(json) {
@@ -96,7 +178,9 @@ const mediaView = (() => {
     }
     if (typeof item?.id !== 'string' || !/^[0-9a-f]{32}$/.test(item.id) ||
         !(item.playing === true || item.paused === true)) return clear();
-    if (track?.id !== item.id) clear(true);
+    const changed = track?.id !== item.id;
+    const replacing = changed && !panel.hidden;
+    if (changed) clear(true);
     const valid = ms => Number.isSafeInteger(ms) && ms >= 0;
     track = {
       id: item.id,
@@ -113,6 +197,7 @@ const mediaView = (() => {
     text(artist, item.artist);
     text(album, item.album);
     show();
+    if (replacing) revealDetails();
   }
 
   function artwork(data) {
@@ -127,11 +212,13 @@ const mediaView = (() => {
   cover.onload = () => {
     cover.hidden = !track || !cover.naturalWidth;
     publish();
+    checkOverflow();
   };
   cover.onerror = () => {
     cover.hidden = true;
     cover.removeAttribute('src');
     publish();
+    checkOverflow();
   };
 
   // Native range controls handle touch, mouse and keyboard. Keep incoming
@@ -139,7 +226,7 @@ const mediaView = (() => {
   seek.onpointerdown = () => { dragging = track?.id; };
   seek.onpointerup = seek.onkeydown = () => { dragging = null; };
   seek.oninput = () => {
-    if (!connectedControls() || seek.disabled || !track) return;
+    if (!connectedControls() || remote.hidden || seek.disabled || !track) return;
     if (dragging && dragging !== track.id) return tick();
     preview = track.id;
     position(Number(seek.value));
@@ -155,10 +242,11 @@ const mediaView = (() => {
     track.received = performance.now();
     tick();
   };
-  seek.onpointercancel = seek.onblur = () => {
+  function cancelSeek() {
     dragging = preview = null;
     tick();
-  };
+  }
+  seek.onpointercancel = seek.onblur = cancelSeek;
 
-  return {update, artwork, show, clear};
+  return {update, artwork, show, clear, cancelSeek, get canSeek() { return !!track && !seek.disabled; }};
 })();

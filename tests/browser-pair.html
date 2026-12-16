@@ -4,21 +4,27 @@
   const waitFor = async condition => {
     while (!await condition()) await new Promise(resolve => setTimeout(resolve, 100));
   };
-  const paired = () => pairToken && info.textContent === 'Paired with ' + info.dataset.computer;
-  const playing = () => info.dataset.computer &&
+  const spectrumVisible = () => document.getElementById('spectrum').offsetHeight > 0;
+  const paired = () => pairToken && !spectrumVisible() && info.querySelector('.paired svg')?.getBoundingClientRect().height > 0 &&
+      !document.getElementById('presets').offsetHeight && !eq.offsetHeight &&
+      document.getElementById('test').offsetHeight > 0 &&
+      !nameHome.hidden && btn.textContent === 'Start Stream' && btn.offsetHeight && !btn.disabled &&
+      info.textContent === 'Paired successfully ' + info.dataset.computer;
+  const playing = () => info.dataset.computer && spectrumVisible() &&
       info.textContent === 'Playing from ' + info.dataset.computer &&
-      btn.textContent === 'Stop Stream' && !remote.hidden;
+      btn.textContent === 'Stop Stream' && connectedControls();
   const done = () => fetch('http://REPORTER/received', {mode: 'no-cors'});
+  // Every listener must wait for Start Stream, even if the browser allows autoplay.
+  const idle = () => paired() && !ws && !pc && !ctx && !audio.srcObject &&
+      !audio.hasAttribute('src') && !audio.controls && remote.hidden &&
+      !navigator.mediaSession.metadata && navigator.mediaSession.playbackState === 'none';
+  await waitFor(() => idle() && deviceName.value);
   if (new URL(location.href).searchParams.has('blocked')) {
-    // A fresh browser requiring a gesture must leave the PC speakers alone.
-    const idle = () => mixerReady && !mixerTimer && !document.hidden && paired() &&
-        deviceName.value === 'Device 1' &&
-        !ws && !pc && remote.hidden && !audio.controls &&
-        btn.textContent === 'Play' && !!btn.offsetHeight && !btn.disabled &&
-        !navigator.mediaSession.metadata && navigator.mediaSession.playbackState === 'none';
-    await waitFor(idle);
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    if (!idle()) return;
+    // A tap on the pairing status must leave the PC speakers alone.
+    info.click();
+    await new Promise(resolve => setTimeout(resolve, 500));
+    if (!idle() || deviceName.value !== 'Device 1' || !presetHint.hidden ||
+        document.getElementById('outputHint')) return;
     return done();
   }
   const received = async () => {
@@ -31,19 +37,36 @@
         r.type === 'inbound-rtp' && r.kind === 'audio' && r.totalAudioEnergy > 0);
     return pc === peer && inbound ? inbound.packetsReceived : 0;
   };
-  const adaptiveAudio = () => playing() && !pc && player?.lastSeq >= 20 && lastSound > 0 &&
+  const adaptiveAudio = () => playing() && !pc && ws?.worker instanceof Worker &&
+      player?.lastSeq >= 20 && lastSound > 0 &&
       transport.value === 'adaptive' && ctx?.state === 'running' && ctx.currentTime > 0;
 
   if (window !== window.top) {
-    // Choose a different bitrate before the pairing response arrives.
+    const query = new URL(location.href).searchParams;
+    if (query.has('listeners') && query.get('listener') === '2') {
+      // Selecting Adaptive in Settings must wait for Start Stream too.
+      transport.value = 'adaptive';
+      transport.dispatchEvent(new Event('change'));
+      if (!idle()) return;
+      btn.click();
+      await waitFor(adaptiveAudio);
+      if (!player.active.size) return;
+      document.getElementById('auto').click();
+      window.packetCount = received;
+      return;
+    }
+    // Choose a different bitrate before starting this listener.
     opus.value = 'rtc320';
-    window.packetCount = () => gainPercent === 100 ? received() : 0;
+    btn.click();
+    window.packetCount = received;
     return;
   }
 
   const presetCaptionsVisible = () => {
     const captions = new Set();
+    const rows = new Set();
     for (const radio of document.querySelectorAll('#presets input[name=preset]')) {
+      rows.add(radio.labels[0].getBoundingClientRect().top);
       const caption = document.getElementById(radio.getAttribute('aria-describedby'));
       if (!caption?.offsetHeight || !radio.labels[0]?.contains(caption) ||
           getComputedStyle(caption).visibility !== 'visible') return false;
@@ -51,9 +74,8 @@
       if (!text || captions.has(text)) return false;
       captions.add(text);
     }
-    return captions.size === 4;
+    return captions.size === 4 && rows.size === 1;
   };
-  if (!presetCaptionsVisible()) return;
   const others = [];
   const counts = () => Promise.all(others.map(frame => frame.contentWindow.packetCount?.() ?? 0));
   const advanced = async previous =>
@@ -70,43 +92,36 @@
       document.body.append(frame);
     }
   }
-  // Require every new page to play without any taps, including TCP fallback.
+  btn.click();
+  // One press must start the selected stream, including TCP fallback.
   await waitFor(async () => TCP_ONLY ? adaptiveAudio() :
       await received() >= 20 && (await counts()).every(n => n >= 20));
-  await waitFor(() => presetHint.hidden && volumeSlider.value === '100' && volumeUp.disabled);
-  if (!presetCaptionsVisible()) return;
+  await waitFor(() => presetHint.hidden);
+  if (!presetCaptionsVisible() || !eq.offsetHeight) return;
   const pages = [document, ...others.map(f => f.contentDocument)];
   await waitFor(() => {
     const names = pages.map(page => page.getElementById('deviceName').value);
     return names.every(name => /^Device [1-9]\d*$/.test(name)) && new Set(names).size === pages.length;
   });
-  let acknowledged = false;
-  pairSocket.addEventListener('message', event => {
-    if (event.data === 'mix:1:100:95') acknowledged = true;
-  });
+  if (pages.some(page => page.querySelector('#volume, #volumeDown, #volumeUp, #volumeLabel') ||
+      !page.getElementById('seek'))) return;
   if (new URL(location.href).searchParams.has('listeners')) {
+    // The GTK test changes the PC scheme and accent on this device name.
+    const wave = page => page.defaultView.getComputedStyle(page.getElementById('spectrum')).backgroundImage;
+    const before = pages.map(wave);
     deviceName.value = 'Studio phone';
     deviceName.dispatchEvent(new Event('change'));
-  }
-  volumeDown.click();
-  await waitFor(() => acknowledged);
-  const allAt = level => pages.every(page =>
-      page.getElementById('volume').value === String(level) &&
-      page.getElementById('volumeLevel').textContent === level + '%');
-  const lowered = () => allAt(95);
-  if (new URL(location.href).searchParams.has('listeners')) {
-    // The PC adjusts the system output and this page's individual level.
-    // Only the shared master should respond to the phone's next increment.
-    await waitFor(() => allAt(70) && gainPercent === 82);
-    volumeUp.click();
-    await waitFor(lowered);
-    if (gainPercent !== 82) return;
+    await waitFor(() => pages.every((page, i) =>
+        page.documentElement.dataset.scheme === 'dark' &&
+        page.defaultView.getComputedStyle(page.body).backgroundColor === 'rgb(36, 35, 33)' &&
+        page.defaultView.getComputedStyle(page.getElementById('playPause')).backgroundColor === 'rgb(145, 65, 172)' &&
+        wave(page) !== before[i]));
   }
   if (TCP_ONLY) {
-    await waitFor(() => adaptiveAudio() && lowered());
+    await waitFor(adaptiveAudio);
   } else {
     // Every peer must have audible WebRTC at the same time, on the same host.
-    await waitFor(async () => lowered() && await received() >= 20 &&
+    await waitFor(async () => await received() >= 20 &&
         (await counts()).every(n => n >= 20));
     const initial = await counts();
     if (new URL(location.href).searchParams.has('listeners')) {
@@ -115,7 +130,8 @@
       const track = title => each((get, card) =>
           card?.title === title && card.artist === 'Test Artist, Guest' &&
           card.album === 'Test Album' && card.artwork[0]?.src === get('cover').src &&
-          !get('nowPlaying').hidden && get('trackTitle').textContent === title &&
+          !get('remote').hidden && !get('nowPlaying').hidden && get('trackTitle').textContent === title &&
+          !get('remote').textContent.includes(title) && !get('remote').textContent.includes(card.artist) &&
           get('trackSource').textContent === 'Mock Player' &&
           get('trackArtist').textContent === 'Test Artist, Guest' &&
           get('trackAlbum').textContent === 'Test Album' &&
@@ -123,6 +139,28 @@
           get('cover').src.startsWith('data:image/jpeg;base64,') &&
           get('duration').textContent === '3:00' && !get('seek').disabled);
       await waitFor(() => track('Night Drive'));
+      // Check both the main player and the smaller listener frames.
+      if (!each(get => {
+        const dock = get('remote');
+        const heading = get(dock.getAttribute('aria-labelledby'));
+        if (!heading?.offsetHeight || !dock.contains(heading) ||
+            heading.textContent !== 'Media Player Controls') return false;
+        const viewport = dock.ownerDocument.documentElement.clientWidth;
+        if (viewport < 768 && (dock.offsetLeft !== 8 || dock.offsetWidth !== viewport - 16)) return false;
+        if (dock.querySelector('img') || dock.querySelectorAll('button').length !== 3 ||
+            !dock.contains(get('seek'))) return false;
+        const targets = [get('previousTrack'), get('playPause'), get('nextTrack')];
+        const centre = node => {
+          const {left, width} = node.getBoundingClientRect();
+          return left + width / 2;
+        };
+        // Landscape phones can put the timeline beside the three buttons.
+        const landscape = dock.ownerDocument.defaultView.matchMedia('(min-width:600px) and (max-height:520px)');
+        return (landscape.matches || Math.abs(centre(get('playPause')) - centre(dock)) < 1) &&
+            targets.every(button => dock.contains(button) && button.offsetWidth >= 56 && button.offsetHeight >= 56) &&
+            get('playPause').offsetWidth >= 64 && get('playPause').offsetHeight >= 64 &&
+            get('seek').offsetHeight >= 52;
+      })) return;
       const seekBar = document.getElementById('seek');
       seekBar.value = '45000';
       seekBar.dispatchEvent(new Event('input'));
@@ -136,7 +174,17 @@
       await waitFor(() => each((get, card) => get('nowPlaying').hidden &&
           card?.title === 'AnySpeaker' && !card.artist && !card.album &&
           card.artwork[0]?.src === document.querySelector('link[rel="icon"]').href &&
+          !get('remote').hidden && get('timeline').hidden &&
           !get('trackTitle').textContent && !get('cover').hasAttribute('src')));
+      // A registered player can have nothing to control. Verify that the
+      // entire floating card disappears, then let the next real poll restore it.
+      const dockHidden = () => remote.hidden && !remote.getClientRects().length &&
+          !document.getElementById('mediaControlsTitle').offsetHeight;
+      controlReply('media:{"available":true,"playing":true,"toggle":false,"previous":false,"next":false}');
+      if (!dockHidden()) return;
+      controlReply('media:{"available":true,"playing":false,"paused":false,"toggle":true}');
+      if (!dockHidden()) return;
+      await waitFor(() => !remote.hidden && !playPause.disabled && playing());
       const fallback = new Image();
       fallback.src = navigator.mediaSession.metadata.artwork[0].src;
       await fallback.decode();
@@ -156,7 +204,7 @@
       if (pc !== originalPeer) return;
 
       // Join the common PCM clock, lose the pairing while playing and
-      // recover with the same level and unlocked context but fresh tokens.
+      // recover with the same device name and unlocked context but fresh tokens.
       syncDevices.click();
       const synced = () => adaptiveAudio() && player.sync && player.anchor &&
           Number.isFinite(player.skewMs) && !player.pending && player.active.size > 0;
@@ -166,32 +214,40 @@
       pairSocket.close(1000);
       await waitFor(() => pairToken && pairToken !== originalToken &&
           ticket && ticket !== originalTicket && synced());
-      if (ctx !== output || gainPercent !== 82 || !lowered()) return;
+      if (ctx !== output || deviceName.value !== 'Studio phone') return;
       syncDevices.click();
       await waitFor(async () => await received() > 20);
     }
-    await waitFor(() => stats.textContent && !stats.offsetHeight && !showStats.checked);
+    await waitFor(() => stats.textContent && quality.textContent);
+    if (stats.offsetHeight || quality.offsetHeight || qualityToggle.checked || !statsOption.hidden) return;
     const before = ws;
-    showStats.click();
-    if (!stats.offsetHeight || share.checked || ws !== before) return;
-    showStats.click();
-    if (stats.offsetHeight) return;
+    qualityToggle.click();
+    if (!stats.offsetHeight || !quality.offsetHeight || statsOption.hidden) return;
+    statsToggle.click();
+    if (stats.offsetHeight || !quality.offsetHeight) return;
+    statsToggle.click();
+    qualityToggle.click();
+    if (stats.offsetHeight || quality.offsetHeight || share.checked || ws !== before) return;
     for (const preset of ['video', 'music', 'smooth', 'auto']) {
       const previous = ws;
       document.getElementById(preset).click();
       await waitFor(() => ws && ws !== previous);
-      if (preset === 'auto') await waitFor(async () => lowered() && await received() >= 20);
-      else await waitFor(() => adaptiveAudio() && lowered());
+      if (preset === 'auto') await waitFor(async () => await received() >= 20);
+      else await waitFor(adaptiveAudio);
       if (!presetCaptionsVisible()) return;
     }
     await waitFor(() => advanced(initial));
   }
-  volumeUp.click();
-  await waitFor(() => allAt(100) && volumeUp.disabled);
   const token = pairToken;
+  const originalStream = ws;
   btn.click();
+  if (!stopPrompt.open || ws !== originalStream || pairToken !== token) return;
+  cancelStop.click();
+  if (stopPrompt.open || ws !== originalStream || !playing()) return;
+  btn.click();
+  document.getElementById('stopOnly').click();
   if (navigator.mediaSession.metadata || navigator.mediaSession.playbackState !== 'none') return;
-  if (!paired() || pairToken !== token || btn.textContent !== 'Play') return;
+  if (!idle() || pairToken !== token) return;
   if (others.length) {
     const before = await counts();
     await waitFor(() => advanced(before));
@@ -215,11 +271,14 @@
     if (performance.now() - start > 4000 || pairToken !== token || pairSocket !== pairing ||
         ctx !== unlocked || !await advanced(previousCounts)) return;
     btn.click();
-    document.getElementById('auto').click();
+    document.getElementById('stopOnly').click();
+    // The paired page still offers the connection selector in Settings.
+    transport.value = 'rtc';
+    transport.dispatchEvent(new Event('change'));
     await waitFor(() => paired() && transport.value === 'rtc');
     await new Promise(resolve => setTimeout(resolve, 400));
 
-    // Simulate a phone that requires Play on the attached stream. Keep
+    // Simulate a phone that requires another tap on the attached stream. Keep
     // actual WebRTC negotiation, decoding and playback in the browser.
     const play = audio.play.bind(audio);
     audio.autoplay = false;
@@ -227,7 +286,7 @@
         Promise.reject(new DOMException('Tap required', 'NotAllowedError')) : play();
     btn.click();
     await waitFor(() => pc?.connectionState === 'connected' && audio.srcObject &&
-        btn.textContent === 'Play' && info.textContent.includes('Tap Play'));
+        btn.textContent === 'Start Stream' && info.textContent === 'Tap Start Stream to try again.' && !spectrumVisible());
     const blocked = pc;
     audio.play = play;
     btn.click();
@@ -237,8 +296,17 @@
     const before = await counts();
     deviceName.value = 'Disconnect test';
     deviceName.dispatchEvent(new Event('change'));
-    await waitFor(() => !pairToken && !pc && !ws && btn.textContent === 'Play' &&
-        info.textContent.includes('Disconnected by PC'));
+    await waitFor(() => !pairToken && !pc && !ws && btn.textContent === 'Reconnect and Resume' &&
+        info.textContent.includes('Disconnected by PC') && btn.offsetHeight &&
+        !['nameHome','settings','guidance','spectrum','presets','eq','test'].some(id =>
+          document.getElementById(id).offsetHeight));
+    // Close the reconnect socket before it can open, as with an obsolete link.
+    btn.click();
+    pairSocket.close();
+    await waitFor(() => !pairSocket && info.textContent.includes('Connection closed') &&
+        info.textContent.includes('scan the QR code again') && info.querySelector('svg')?.getBoundingClientRect().width > 0 &&
+        info.querySelector('bdi')?.textContent === info.dataset.computer &&
+        !document.querySelector('.reconnectHost').offsetHeight && !btn.offsetHeight && btn.disabled);
     await waitFor(() => advanced(before));
   }
   done();

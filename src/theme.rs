@@ -38,6 +38,14 @@ fn stylesheet(p: Palette) -> String {
     let mut sheet = String::new();
     for (name, colour) in [
         ("canvas", p.canvas),
+        (
+            "switch_rail",
+            if p.dark {
+                [121, 118, 114]
+            } else {
+                [119, 116, 109]
+            },
+        ),
         ("ink", p.ink),
         ("muted", p.muted),
         ("surface", p.surface),
@@ -73,7 +81,7 @@ pub fn install(window: &gtk::Window, state: &State) -> Result<Rc<Cell<Palette>>>
         &css,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
-    state.borrow_mut().desktop_accent = Some(initial.accent);
+    state.borrow_mut().desktop_theme = initial.into();
 
     let refresh = {
         let css = css.clone();
@@ -86,7 +94,7 @@ pub fn install(window: &gtk::Window, state: &State) -> Result<Rc<Cell<Palette>>>
             if current.replace(palette) == palette {
                 return;
             }
-            state.borrow_mut().desktop_accent = Some(palette.accent);
+            state.borrow_mut().desktop_theme = palette.into();
             if let Err(e) = css.load_from_data(stylesheet(palette).as_bytes()) {
                 eprintln!("Could not apply desktop colours: {e}");
             }
@@ -153,23 +161,19 @@ mod tests {
             (r, g, b).to_variant()
         };
         let id = bus
-            .register_object(
-                PATH,
-                &node.lookup_interface(INTERFACE).unwrap(),
-                move |_, _, _, _, _, _, call| {
-                    let values = HashMap::from([
-                        ("color-scheme", 1u32.to_variant()),
-                        ("accent-color", triple(slate)),
-                    ]);
-                    call.return_value(Some(&(HashMap::from([(NAMESPACE, values)]),).to_variant()));
-                },
-                |_, _, _, _, _| unreachable!(),
-                |_, _, _, _, _, _| false,
-            )
+            .register_object(PATH, &node.lookup_interface(INTERFACE).unwrap())
+            .method_call(move |_, _, _, _, _, _, call| {
+                let values = HashMap::from([
+                    ("color-scheme", 1u32.to_variant()),
+                    ("accent-color", triple(slate)),
+                ]);
+                call.return_value(Some(&(HashMap::from([(NAMESPACE, values)]),).to_variant()));
+            })
+            .build()
             .unwrap();
         gtk::init().unwrap();
         let state = State::default();
-        let link = "http://127.0.0.1:8090/00000000000000000000000000000000/?v=3";
+        let link = ui::PREVIEW_LINK;
         let native = ui::direct_capture_option();
         let window = ui::build(
             link,
@@ -183,6 +187,7 @@ mod tests {
         glib::MainContext::default().block_on(async {
             for (name, dark, accent) in [
                 ("slate", true, slate),
+                ("blue", true, [53, 132, 228]),
                 ("purple", false, [145, 65, 172]),
                 ("yellow", true, [255, 237, 32]),
             ] {
@@ -201,14 +206,14 @@ mod tests {
                         .unwrap();
                     }
                 }
+                let expected = Palette::new(dark, Some(accent));
                 for _ in 0..100 {
-                    if state.borrow().accent() == accent && window.is_mapped() {
+                    if state.borrow().desktop_theme == expected.into() && window.is_mapped() {
                         break;
                     }
                     glib::timeout_future(Duration::from_millis(10)).await;
                 }
-                let expected = Palette::new(dark, Some(accent));
-                assert_eq!(state.borrow().accent(), accent);
+                assert_eq!(state.borrow().desktop_theme, expected.into());
                 glib::timeout_future(Duration::from_millis(220)).await;
                 for (key, colour) in [
                     ("canvas", expected.canvas),
@@ -241,7 +246,7 @@ mod tests {
                         .unwrap();
                     popover.popup();
                     glib::timeout_future(Duration::from_millis(250)).await;
-                    let menu = native.parent().unwrap();
+                    let menu = popover.child().unwrap();
                     let image = cairo::ImageSurface::create(
                         cairo::Format::ARgb32,
                         menu.allocated_width(),
@@ -249,7 +254,7 @@ mod tests {
                     )
                     .unwrap();
                     let cr = cairo::Context::new(&image).unwrap();
-                    let [r, g, b] = expected.surface.map(|v| f64::from(v) / 255.);
+                    let [r, g, b] = expected.canvas.map(|v| f64::from(v) / 255.);
                     cr.set_source_rgb(r, g, b);
                     cr.paint().unwrap();
                     menu.draw(&cr);

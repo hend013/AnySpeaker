@@ -170,7 +170,7 @@ fn discover(
     include_read_only: bool,
 ) -> Option<Snapshot> {
     let started = Instant::now();
-    let (mut names,) = bus
+    let reply = bus
         .call_sync(
             Some("org.freedesktop.DBus"),
             "/org/freedesktop/DBus",
@@ -182,9 +182,18 @@ fn discover(
             180,
             gio::Cancellable::NONE,
         )
-        .ok()?
-        .get::<(Vec<String>,)>()?;
-    names.retain(|name| name.starts_with("org.mpris.MediaPlayer2."));
+        .ok()?;
+    // ListNames also includes every unrelated service and unique bus name.
+    // Only copy the handful of MPRIS candidates.
+    let mut names: Vec<_> = reply
+        .try_child_value(0)?
+        .iter()
+        .filter_map(|v| {
+            let name = v.str()?;
+            name.starts_with("org.mpris.MediaPlayer2.")
+                .then(|| name.to_owned())
+        })
+        .collect();
     names.sort_unstable_by(|a, b| {
         (Some(a.as_str()) != preferred, a).cmp(&(Some(b.as_str()) != preferred, b))
     });
@@ -276,18 +285,22 @@ impl Player {
 
     // The sharing worker polls once for all listeners. A read-only player
     // can still publish metadata even though it cannot accept commands.
-    pub fn now_playing(&mut self) -> Option<Track> {
+    pub fn now_playing(&mut self, previous: Option<&Track>) -> Option<Track> {
         let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
-        self.current_track(&bus)
+        self.current_track(&bus, previous)
     }
 
-    fn current_track(&mut self, bus: &gio::DBusConnection) -> Option<Track> {
+    fn current_track(
+        &mut self,
+        bus: &gio::DBusConnection,
+        previous: Option<&Track>,
+    ) -> Option<Track> {
         let snapshot = discover(bus, self.preferred(), true)?;
         self.selected = Some(Target {
             name: snapshot.name.clone(),
             owner: snapshot.owner.clone(),
         });
-        let mut track = Track::read(snapshot)?;
+        let mut track = Track::read(snapshot, previous.and_then(|t| t.art_url.as_ref()))?;
         // The human-readable Identity is optional. Never substitute a bus
         // name, desktop entry, track path or media URL for a missing field.
         track.source = bus
@@ -359,7 +372,7 @@ impl Track {
         }
     }
 
-    fn read(snapshot: Snapshot) -> Option<Self> {
+    fn read(snapshot: Snapshot, previous_art: Option<&Arc<str>>) -> Option<Self> {
         let properties = &snapshot.properties;
         let state = State::read(properties)?;
         if state == State::Stopped {
@@ -372,8 +385,14 @@ impl Track {
             if let Some(name) = string(v) {
                 return text(name);
             }
-            let artists = v.get::<Vec<String>>()?;
-            let names: Vec<_> = artists.iter().take(16).filter_map(|s| text(s)).collect();
+            if !v.is::<Vec<String>>() {
+                return None;
+            }
+            let names: Vec<_> = v
+                .iter()
+                .take(16)
+                .filter_map(|v| text(string(&v)?))
+                .collect();
             text(&names.join(", "))
         });
         let art_url = metadata
@@ -387,7 +406,12 @@ impl Track {
                 };
                 !url.is_empty() && url.len() <= limit
             })
-            .map(Arc::from);
+            // Compare directly with the borrowed D-Bus string. A data URI
+            // can otherwise require a fresh multi-MiB copy on every poll.
+            .map(|url| match previous_art {
+                Some(art) if art.as_ref() == url => art.clone(),
+                _ => Arc::from(url),
+            });
         let duration_ms = metadata
             .get("mpris:length")
             .and_then(millis)
@@ -458,7 +482,7 @@ impl Track {
         let mut player = Player {
             selected: Some(self.target()),
         };
-        let Some(fresh) = player.current_track(&bus) else {
+        let Some(fresh) = player.current_track(&bus, Some(self)) else {
             return false;
         };
         if !self.same_track(&fresh)
@@ -549,71 +573,62 @@ fn mock_player(bus: &gio::DBusConnection, name: &str, playing: bool) -> Mock {
         .unwrap()
     };
     let identity = bus
-        .register_object(
-            PATH,
-            &info.lookup_interface(ROOT_INTERFACE).unwrap(),
-            |_, _, _, _, _, _, _| unreachable!(),
-            |_, _, _, _, _| "Mock Player".to_variant(),
-            |_, _, _, _, _, _| false,
-        )
+        .register_object(PATH, &info.lookup_interface(ROOT_INTERFACE).unwrap())
+        .property(|_, _, _, _, _| "Mock Player".to_variant())
+        .build()
         .unwrap();
     let object = bus
-        .register_object(
-            PATH,
-            &info.lookup_interface(INTERFACE).unwrap(),
-            move |_, _, _, _, method, args, invocation| {
-                let mut state = controls.lock().unwrap();
-                let mut call = method.to_string();
-                match method {
-                    "PlayPause" => state.playing = !state.playing,
-                    "Play" => state.playing = true,
-                    "Pause" => state.playing = false,
-                    "Next" | "Previous" => {
-                        state.second = method == "Next";
-                        state.position = 0;
-                    }
-                    "SetPosition" => {
-                        let (track_id, micros) = args.get::<(ObjectPath, i64)>().unwrap();
-                        assert_eq!(track_id, id(state.second));
-                        state.position = micros;
-                        call = format!("SetPosition:{}", micros / 1000);
-                    }
-                    _ => (),
+        .register_object(PATH, &info.lookup_interface(INTERFACE).unwrap())
+        .method_call(move |_, _, _, _, method, args, invocation| {
+            let mut state = controls.lock().unwrap();
+            let mut call = method.to_string();
+            match method {
+                "PlayPause" => state.playing = !state.playing,
+                "Play" => state.playing = true,
+                "Pause" => state.playing = false,
+                "Next" | "Previous" => {
+                    state.second = method == "Next";
+                    state.position = 0;
                 }
-                let _ = tx.send(call);
-                invocation.return_value(None);
-            },
-            move |_, _, _, _, property| {
-                let state = player.lock().unwrap();
-                match property {
-                    "Metadata" => HashMap::from([
-                        ("mpris:trackid", id(state.second).to_variant()),
-                        ("mpris:length", 180_000_000_i64.to_variant()),
-                        ("mpris:artUrl", art.to_variant()),
-                        (
-                            "xesam:title",
-                            if state.second {
-                                "Day Trip"
-                            } else {
-                                "Night Drive"
-                            }
-                            .to_variant(),
-                        ),
-                        ("xesam:artist", vec!["Test Artist", "Guest"].to_variant()),
-                        ("xesam:album", "Test Album".to_variant()),
-                        ("xesam:url", "file:///private/path".to_variant()),
-                    ])
-                    .to_variant(),
-                    "Rate" => 1_f64.to_variant(),
-                    "Position" => state.position.to_variant(),
-                    "PlaybackStatus" => {
-                        if state.playing { "Playing" } else { "Paused" }.to_variant()
-                    }
-                    _ => true.to_variant(),
+                "SetPosition" => {
+                    let (track_id, micros) = args.get::<(ObjectPath, i64)>().unwrap();
+                    assert_eq!(track_id, id(state.second));
+                    state.position = micros;
+                    call = format!("SetPosition:{}", micros / 1000);
                 }
-            },
-            |_, _, _, _, _, _| false,
-        )
+                _ => (),
+            }
+            let _ = tx.send(call);
+            invocation.return_value(None);
+        })
+        .property(move |_, _, _, _, property| {
+            let state = player.lock().unwrap();
+            match property {
+                "Metadata" => HashMap::from([
+                    ("mpris:trackid", id(state.second).to_variant()),
+                    ("mpris:length", 180_000_000_i64.to_variant()),
+                    ("mpris:artUrl", art.to_variant()),
+                    (
+                        "xesam:title",
+                        if state.second {
+                            "Day Trip"
+                        } else {
+                            "Night Drive"
+                        }
+                        .to_variant(),
+                    ),
+                    ("xesam:artist", vec!["Test Artist", "Guest"].to_variant()),
+                    ("xesam:album", "Test Album".to_variant()),
+                    ("xesam:url", "file:///private/path".to_variant()),
+                ])
+                .to_variant(),
+                "Rate" => 1_f64.to_variant(),
+                "Position" => state.position.to_variant(),
+                "PlaybackStatus" => if state.playing { "Playing" } else { "Paused" }.to_variant(),
+                _ => true.to_variant(),
+            }
+        })
+        .build()
         .unwrap();
     let owner = gio::bus_own_name_on_connection(
         bus,
@@ -654,13 +669,42 @@ mod tests {
     }
 
     #[test]
-    fn partial_metadata_stays_read_only_without_a_valid_seek_target() {
-        let read = |properties: &Properties| {
-            Track::read(Snapshot {
+    fn reuse_only_identical_artwork_during_polling() {
+        let read = |uri: &str, prior: Option<&Arc<str>>| {
+            let metadata = Properties::from([("mpris:artUrl".into(), uri.to_variant())]);
+            let snapshot = Snapshot {
                 name: "org.mpris.MediaPlayer2.Test".into(),
                 owner: ":1.2".into(),
-                properties: properties.clone(),
-            })
+                properties: Properties::from([
+                    ("PlaybackStatus".into(), "Playing".to_variant()),
+                    ("Metadata".into(), metadata.to_variant()),
+                ]),
+            };
+            Track::read(snapshot, prior).unwrap()
+        };
+        let first = read("data:image/png;base64,AAAA", None);
+        let prior = first.art_url.as_ref().unwrap();
+        let same = read(prior, Some(prior));
+        assert!(Arc::ptr_eq(prior, same.art_url.as_ref().unwrap()));
+        let changed = read("data:image/png;base64,AAAB", Some(prior));
+        assert!(!first.same_track(&changed));
+        assert_eq!(
+            changed.art_url.as_deref(),
+            Some("data:image/png;base64,AAAB")
+        );
+    }
+
+    #[test]
+    fn partial_metadata_stays_read_only_without_a_valid_seek_target() {
+        let read = |properties: &Properties| {
+            Track::read(
+                Snapshot {
+                    name: "org.mpris.MediaPlayer2.Test".into(),
+                    owner: ":1.2".into(),
+                    properties: properties.clone(),
+                },
+                None,
+            )
         };
         let mut properties = Properties::from([
             ("PlaybackStatus".into(), "Playing".to_variant()),
@@ -735,7 +779,7 @@ mod tests {
                 assert!(!serde_json::to_string(&status)
                     .unwrap()
                     .contains("Night Drive"));
-                let track = player.now_playing().unwrap();
+                let track = player.now_playing(None).unwrap();
                 assert_eq!(track.title.as_deref(), Some("Night Drive"));
                 assert_eq!(track.artist.as_deref(), Some("Test Artist, Guest"));
                 assert_eq!(track.album.as_deref(), Some("Test Album"));
@@ -752,8 +796,12 @@ mod tests {
                 assert!(!track.seek(u64::MAX));
                 assert!(track.seek(12567));
                 assert_eq!(calls.try_recv().unwrap(), "SetPosition:12567");
-                let moved = player.now_playing().unwrap();
+                let moved = player.now_playing(Some(&track)).unwrap();
                 assert!(track.same_track(&moved));
+                assert!(Arc::ptr_eq(
+                    track.art_url.as_ref().unwrap(),
+                    moved.art_url.as_ref().unwrap()
+                ));
                 assert_eq!(moved.position_ms, Some(12567));
                 for (action, method, playing) in [
                     (Action::Pause, "Pause", false),
@@ -768,7 +816,7 @@ mod tests {
                     assert_eq!(calls.try_recv().unwrap(), method);
                     // Polling must not switch players as soon as we pause.
                     assert_eq!(player.request(Action::Status, None).playing, playing);
-                    let current = player.now_playing().unwrap();
+                    let current = player.now_playing(Some(&track)).unwrap();
                     assert_eq!(current.paused, !playing);
                     if action == Action::Pause {
                         assert!(track.same_track(&current));

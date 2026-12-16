@@ -104,7 +104,7 @@ struct Observer {
     previous: Cell<Option<Preferences>>,
     update: Box<dyn Fn(Preferences)>,
     cancel: gio::Cancellable,
-    subscription: RefCell<Option<(gio::DBusConnection, gio::SignalSubscriptionId)>>,
+    subscription: RefCell<Option<gio::SignalSubscription>>,
 }
 
 impl Observer {
@@ -172,16 +172,16 @@ impl Observer {
 
     fn subscribe(self: &Rc<Self>, bus: gio::DBusConnection) {
         let weak = Rc::downgrade(self);
-        let id = bus.signal_subscribe(
+        let subscription = bus.subscribe_to_signal(
             Some(PORTAL),
             Some(SETTINGS),
             Some("SettingChanged"),
             Some(PATH),
             Some(APPEARANCE),
             gio::DBusSignalFlags::NONE,
-            move |_, _, _, _, _, message| {
+            move |signal| {
                 if let Some(observer) = weak.upgrade() {
-                    observer.changed(message);
+                    observer.changed(signal.parameters);
                 }
             },
         );
@@ -202,7 +202,7 @@ impl Observer {
                 }
             },
         );
-        self.subscription.replace(Some((bus, id)));
+        self.subscription.replace(Some(subscription));
     }
 }
 
@@ -212,9 +212,6 @@ pub struct Watch(Rc<Observer>);
 impl Drop for Watch {
     fn drop(&mut self) {
         self.0.cancel.cancel();
-        if let Some((bus, id)) = self.0.subscription.take() {
-            bus.signal_unsubscribe(id);
-        }
     }
 }
 

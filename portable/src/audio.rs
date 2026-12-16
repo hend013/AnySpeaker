@@ -5,7 +5,7 @@ use flacenc::{
     bitsink::ByteSink,
     component::{BitRepr, StreamInfo},
     config::Encoder,
-    error::Verify,
+    error::{Verified, Verify},
     source::{Fill, FrameBuf},
 };
 use opus_rs::{Application, OpusEncoder};
@@ -34,21 +34,39 @@ fn pcm16(value: f32) -> i16 {
     (value * 32768.).round() as i16
 }
 
-fn flac(input: &[f32], number: usize) -> Result<Vec<u8>> {
-    let mut buffer = FrameBuf::with_size(2, 1024).map_err(|e| e.to_string())?;
-    let samples: Vec<_> = input.iter().map(|&x| i32::from(pcm16(x))).collect();
-    buffer
-        .fill_interleaved(&samples)
-        .map_err(|e| e.to_string())?;
-    let info = StreamInfo::new(48_000, 2, 16).map_err(|e| e.to_string())?;
-    let config = Encoder::default()
-        .into_verified()
-        .map_err(|_| "Invalid FLAC configuration")?;
-    let frame = flacenc::encode_fixed_size_frame(&config, &buffer, number, &info)
-        .map_err(|e| e.to_string())?;
-    let mut bytes = ByteSink::new();
-    frame.write(&mut bytes).map_err(|e| e.to_string())?;
-    Ok(bytes.into_inner())
+struct Flac {
+    buffer: FrameBuf,
+    samples: Vec<i32>,
+    info: StreamInfo,
+    config: Verified<Encoder>,
+}
+
+impl Flac {
+    fn new(frames: usize) -> Result<Self> {
+        Ok(Self {
+            buffer: FrameBuf::with_size(2, frames).map_err(|e| e.to_string())?,
+            samples: Vec::with_capacity(2 * frames),
+            info: StreamInfo::new(48_000, 2, 16).map_err(|e| e.to_string())?,
+            config: Encoder::default()
+                .into_verified()
+                .map_err(|_| "Invalid FLAC configuration")?,
+        })
+    }
+
+    fn encode(&mut self, input: &[f32], number: usize) -> Result<Vec<u8>> {
+        self.samples.clear();
+        self.samples
+            .extend(input.iter().map(|&x| i32::from(pcm16(x))));
+        self.buffer
+            .fill_interleaved(&self.samples)
+            .map_err(|e| e.to_string())?;
+        let frame =
+            flacenc::encode_fixed_size_frame(&self.config, &self.buffer, number, &self.info)
+                .map_err(|e| e.to_string())?;
+        let mut bytes = ByteSink::with_capacity(frame.count_bits());
+        frame.write(&mut bytes).map_err(|e| e.to_string())?;
+        Ok(bytes.into_inner())
+    }
 }
 
 // Microsoft IMA WAV blocks carry the predictor and step index for each
@@ -107,6 +125,7 @@ struct Codec {
     frames: usize,
     number: usize,
     opus: Option<Box<OpusEncoder>>,
+    flac: Option<Box<Flac>>,
     ima_index: [usize; 2],
 }
 
@@ -133,6 +152,9 @@ impl Codec {
             mode: mode.to_owned(),
             frames,
             opus,
+            flac: (mode == "flac")
+                .then(|| Flac::new(frames).map(Box::new))
+                .transpose()?,
             number: 0,
             ima_index: [0; 2],
         })
@@ -153,7 +175,7 @@ impl Codec {
                 out
             }
             "ima" => ima(samples, &mut self.ima_index),
-            "flac" => flac(samples, self.number)?,
+            "flac" => self.flac.as_mut().unwrap().encode(samples, self.number)?,
             _ => {
                 let mut out = vec![0; if self.mode == "music" { 240 } else { 1275 }];
                 let size = self.opus.as_mut().ok_or("Unknown codec")?.encode(
@@ -316,10 +338,14 @@ impl Pipeline {
         if let Some(previous) = self.last_capture.replace(now) {
             self.interval = self.interval.max(now.saturating_duration_since(previous));
         }
+        // Both native recorders already supply interleaved 48 kHz stereo.
+        if channels == 2 && rate == 48_000 {
+            return self.stereo(input.as_chunks::<2>().0, now);
+        }
         for frame in input.chunks_exact(channels) {
             let pair = [frame[0], frame[1.min(channels - 1)]];
             if rate == 48000 {
-                self.stereo(pair, now)?;
+                self.stereo(&[pair], now)?;
                 continue;
             }
             let Some(last) = self.previous.replace(pair) else {
@@ -328,7 +354,9 @@ impl Pipeline {
             while self.phase < 48000 {
                 let fraction = self.phase as f32 / 48000.;
                 self.stereo(
-                    std::array::from_fn(|i| last[i] + (pair[i] - last[i]) * fraction),
+                    &[std::array::from_fn(|i| {
+                        last[i] + (pair[i] - last[i]) * fraction
+                    })],
                     now,
                 )?;
                 self.phase += rate as u64;
@@ -338,20 +366,33 @@ impl Pipeline {
         Ok(())
     }
 
-    fn stereo(&mut self, pair: [f32; 2], now: Instant) -> Result<()> {
-        for (c, mut x) in pair.into_iter().enumerate() {
-            if !x.is_finite() {
-                x = 0.;
-            }
-            if !self.eq.is_empty() {
-                x *= 0.75;
-                for band in &mut self.eq {
-                    x = band.apply(c, x);
+    fn stereo(&mut self, mut input: &[[f32; 2]], now: Instant) -> Result<()> {
+        while !input.is_empty() {
+            let needed = self.codec.frames - self.samples.len() / 2;
+            let (chunk, rest) = input.split_at(needed.min(input.len()));
+            input = rest;
+            let finite = |x: f32| if x.is_finite() { x } else { 0. };
+            if self.eq.is_empty() {
+                self.samples.extend(
+                    chunk
+                        .as_flattened()
+                        .iter()
+                        .map(|&x| finite(x).clamp(-1., 1.)),
+                );
+            } else {
+                for pair in chunk {
+                    for (c, &sample) in pair.iter().enumerate() {
+                        let mut x = finite(sample) * 0.75;
+                        for band in &mut self.eq {
+                            x = band.apply(c, x);
+                        }
+                        self.samples.push(x.clamp(-1., 1.));
+                    }
                 }
             }
-            self.samples.push(x.clamp(-1., 1.));
-        }
-        if self.samples.len() == self.codec.frames * 2 {
+            if chunk.len() < needed {
+                break;
+            }
             self.visual_clock += self.codec.frames;
             let visual = self.visual_clock >= 2400;
             if visual {
@@ -366,7 +407,7 @@ impl Pipeline {
                     self.skipped_frames =
                         self.skipped_frames.saturating_add(self.codec.frames as u32);
                     self.samples.clear();
-                    return Ok(());
+                    continue;
                 }
                 Err(mpsc::error::TrySendError::Closed(_)) => {
                     return Err("Listener disconnected".into())
@@ -513,6 +554,40 @@ mod tests {
                     .collect::<Vec<_>>()
                     .repeat(160);
                 assert!(packet.data == expected, "{mode} at {personal}%");
+            }
+        }
+    }
+
+    #[test]
+    fn native_stereo_matches_individual_frames_across_codec_boundaries() {
+        let input: Vec<[f32; 2]> = (0..5120)
+            .map(|i| match i % 101 {
+                0 => [f32::NAN, f32::INFINITY],
+                1 => [f32::NEG_INFINITY, -1.5],
+                _ => [(i as f32 * 0.13).sin() * 1.2, (i as f32 * 0.07).cos()],
+            })
+            .collect();
+        for mode in ["pcm", "pcm24", "ima", "flac", "music"] {
+            for eq in [false, true] {
+                let (tx, mut rx) = mpsc::channel(16);
+                let (single_tx, mut single_rx) = mpsc::channel(16);
+                let mut batch = Pipeline::new(mode, false, eq, tx).unwrap();
+                let mut single = Pipeline::new(mode, false, eq, single_tx).unwrap();
+                let now = Instant::now();
+                for block in input.chunks(480) {
+                    batch.push(block.as_flattened(), 2, 48_000, now).unwrap();
+                    for pair in block {
+                        single.push(pair, 2, 48_000, now).unwrap();
+                    }
+                }
+                assert_eq!(rx.len(), input.len() / batch.codec.frames);
+                assert_eq!(rx.len(), single_rx.len());
+                while let Ok(packet) = rx.try_recv() {
+                    let expected = single_rx.try_recv().unwrap();
+                    assert!(packet.data == expected.data, "{mode}, EQ={eq}");
+                    assert_eq!(packet.spectrum, expected.spectrum);
+                }
+                assert_eq!(batch.samples, single.samples);
             }
         }
     }

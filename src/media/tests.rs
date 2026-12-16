@@ -213,7 +213,7 @@ fn check_opus(mode: &str, bitrate: i32) {
     let priority = mode != "rtc";
     monitor.sharing(true);
     assert_eq!(frames.bitrate(), bitrate);
-    let pipeline = gst::parse_launch(concat!(
+    let pipeline = gst::parse::launch(concat!(
         "webrtcbin name=peer bundle-policy=max-bundle peer. ! queue ! rtpopusdepay ! opusdec ! ",
         "audioconvert ! audio/x-raw,format=S16LE,rate=48000 ! appsink name=decoded sync=false max-buffers=8 drop=true"
     )).unwrap().downcast::<gst::Pipeline>().unwrap();

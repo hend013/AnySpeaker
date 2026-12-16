@@ -75,7 +75,6 @@ fn main() -> eframe::Result<()> {
         .build()
         .expect("Could not start network runtime");
     let control = server::Control::new();
-    let _volume = control.snapshot().master.watch();
     let link = server::lan().and_then(|ip| runtime.block_on(server::start(ip, control.clone())));
     let handle = control.clone();
     let result = {

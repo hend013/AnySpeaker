@@ -1,12 +1,31 @@
 // Exercise the actual GStreamer encoder and the phone's JS decoder and scheduler.
 // Deliver the same stereo test signal in multiple packet formats.
 const fs=require('node:fs'),assert=require('node:assert/strict');
-const { decodeIMA: decode, Playout: Player } = require('./player-source.cjs');
+const { decodeIMA: decode, imaSteps, Playout: Player } = require('./player-source.cjs');
 const original=fs.readFileSync(process.argv[2]),compressed=fs.readFileSync(process.argv[3]);
 const size=Number(process.argv[4]),n=size-7;
 const video=size===512,quantum=video?512:1024,header=video?24:20;
 assert.equal(compressed.length,size*480);
 assert.equal(original.length,n*4*480);
+// Compare every IMA difference with the arithmetic used by the encoder.
+// Opposite predictors keep the largest signed deltas in range.
+const block=new Uint8Array(size);
+const view=new DataView(block.buffer);
+view.setInt16(0,-32768,true);
+view.setInt16(4,32767,true);
+for(const [index,step] of imaSteps.entries()){
+ block[2]=block[6]=index;
+ for(let code=0;code<8;code++){
+   block[8]=code;block[12]=code|8;
+   let diff=step>>3;
+   for(let shift=0;shift<3;shift++)if(code&(4>>shift))diff+=step>>shift;
+   const samples=decode(block.buffer,0);
+   assert.equal(samples[2],-32768+diff);
+   assert.equal(samples[3],32767-diff);
+ }
+}
+block[6]=89;
+assert.throws(()=>decode(block.buffer,0),/IMA step index/);
 for(const preset of (video?[48]:[125,190]))for(const mode of ['ima','pcm']){
  const l=new Float32Array(quantum),r=new Float32Array(quantum);
  let cursor=0,energy=0,noise=0,lastEnd=0,blocks=0;

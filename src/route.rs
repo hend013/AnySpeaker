@@ -1,7 +1,7 @@
 use crate::Result;
 use std::{
     process::Command,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -9,7 +9,6 @@ use std::{
 pub(crate) mod application;
 #[path = "route/volume.rs"]
 mod volume;
-pub use volume::Master;
 
 fn command(program: &str) -> Command {
     let mut command = Command::new(program);
@@ -77,8 +76,8 @@ struct Output {
     name: String,
     module: String,
     listeners: usize,
-    original: volume::Volume,
-    selection: Option<application::Selection>,
+    watch: Option<volume::Watch>,
+    selection: Option<Arc<Mutex<application::Selection>>>,
 }
 
 pub struct Route<'a> {
@@ -115,7 +114,7 @@ impl Drop for Route<'_> {
         if let Some(output) = shared.as_mut() {
             output.listeners -= 1;
             if output.listeners == 0 {
-                output.restore(self.warnings, true);
+                output.restore(self.warnings);
                 *shared = None;
             }
         }
@@ -126,7 +125,6 @@ impl Output {
     fn create(warnings: &mut Vec<String>) -> Result<Self> {
         let selection = application::SELECTED.lock().unwrap().clone();
         let previous = pulse(&["get-default-sink"])?;
-        let original = volume::Volume::read(&previous)?;
         let name = format!("{}_{}", crate::APP_ID, std::process::id());
         let sink_name = format!("sink_name={name}");
         let description = format!("sink_properties=device.description={}", crate::TITLE);
@@ -146,63 +144,65 @@ impl Output {
             name,
             module,
             listeners: 0,
-            original,
-            selection: selection.map(application::Selection::new),
+            watch: None,
+            selection: selection.map(|app| Arc::new(Mutex::new(application::Selection::new(app)))),
         };
         if let Err(error) = output.activate(warnings) {
-            output.restore(warnings, false);
+            output.restore(warnings);
             return Err(error);
         }
         Ok(output)
     }
 
     fn activate(&mut self, warnings: &mut Vec<String>) -> Result<()> {
-        self.original.initialise(&self.name)?;
-        if let Some(selection) = &mut self.selection {
+        // Sound servers may remember a previous sink volume. Set both
+        // channels to unity before routing the first sample.
+        volume::Volume::pin(&self.name)?;
+        if let Some(selection) = &self.selection {
             // Don't start an application stream if a sound server policy
             // made the temporary output the default for all applications.
             if pulse(&["get-default-sink"])? == self.name {
                 return Err("The audio server switched all apps to AnySpeaker.".into());
             }
-            if !selection.follow(&self.name)? {
+            if !selection.lock().unwrap().follow(&self.name)? {
                 return Err("Play audio in the selected application or choose another audio source in Settings.".into());
             }
-            return Ok(());
+        } else {
+            pulse(&["set-default-sink", &self.name])?;
+            move_audio(&self.previous, &self.name, warnings)?;
         }
-        pulse(&["set-default-sink", &self.name])?;
-        move_audio(&self.previous, &self.name, warnings)
+        self.watch = Some(volume::Watch::start(
+            self.name.clone(),
+            self.selection.clone(),
+        )?);
+        Ok(())
     }
 
-    fn restore_default(
-        &self,
-        warnings: &mut Vec<String>,
-        carry_volume: bool,
-        mut run: impl FnMut(&[&str]) -> Result<String>,
-    ) -> Result<String> {
+    fn restore_default(&self, mut run: impl FnMut(&[&str]) -> Result<String>) -> Result<String> {
         let current = run(&["get-default-sink"])?;
         // Streams still on the temporary sink must follow the user's new output too.
         if current != self.name {
             return Ok(current);
         }
-        if carry_volume && self.selection.is_none() {
-            if let Err(e) = self.original.restore(&self.name, &self.previous) {
-                warnings.push(e);
-            }
-        }
         run(&["set-default-sink", &self.previous])?;
         Ok(self.previous.clone())
     }
 
-    fn restore(&self, warnings: &mut Vec<String>, carry_volume: bool) {
+    fn restore(&mut self, warnings: &mut Vec<String>) {
+        // Leave the original output's level, balance and mute untouched.
+        drop(self.watch.take());
         // Still try to move streams and unload the sink after a command failure.
-        let target = self
-            .restore_default(warnings, carry_volume, pulse)
-            .unwrap_or_else(|e| {
-                warnings.push(e);
-                self.previous.clone()
-            });
+        let target = self.restore_default(pulse).unwrap_or_else(|e| {
+            warnings.push(e);
+            self.previous.clone()
+        });
         let moved = match &self.selection {
-            Some(selection) => selection.restore(&self.name, &self.previous, &target, warnings),
+            Some(selection) => {
+                selection
+                    .lock()
+                    .unwrap()
+                    .restore(&self.name, &self.previous, &target, warnings)
+            }
             None => move_audio(&self.name, &target, warnings),
         };
         if let Err(e) = moved {
@@ -275,25 +275,28 @@ mod tests {
         let input = find("org.test.Target").unwrap();
         let pc = input.sink;
         *application::SELECTED.lock().unwrap() = Some(input.app);
-        let master = Master::default();
-        // A phone's first volume edit can arrive before the first worker
-        // has actually created the isolated output.
-        master.set_streaming(15);
-        let _watch = master.watch();
-        until(|| master.get() == original.percent());
-        assert_eq!(volume::Volume::read(PC).unwrap(), original);
         let mut warnings = Vec::new();
         let route = Route::new(&mut warnings).unwrap();
         let sink = route.sink().to_owned();
-        let selected = find("org.test.Target").unwrap().sink;
+        // PipeWire may publish the new link after pactl returns. Wait for
+        // the target to reach this specific sink before testing its level.
+        let selected = pulse(&["list", "short", "sinks"])
+            .unwrap()
+            .lines()
+            .find_map(|row| {
+                let mut fields = row.split_whitespace();
+                let id = fields.next()?.parse::<u32>().ok()?;
+                (fields.next()? == sink).then_some(id)
+            })
+            .unwrap();
         assert_ne!(pc, selected);
+        until(|| find("org.test.Target").is_some_and(|i| i.sink == selected));
         assert_eq!(default(), PC);
         assert_eq!(find("org.test.Other").unwrap().sink, pc);
 
         pulse(&["set-sink-volume", &sink, "45%"]).unwrap();
-        until(|| master.get() == 45);
-        master.set(35);
-        until(|| volume::Volume::read(&sink).unwrap().percent() == 35);
+        pulse(&["set-sink-mute", &sink, "1"]).unwrap();
+        until(|| volume::Volume::read(&sink).unwrap().full());
         assert_eq!(volume::Volume::read(PC).unwrap(), original);
 
         drop(target);
@@ -334,19 +337,17 @@ mod tests {
             name: "temporary".into(),
             module: "123".into(),
             listeners: 0,
-            original: volume::Volume::default(),
+            watch: None,
             selection: None,
         };
-        let mut warnings = Vec::new();
-        let target = output.restore_default(&mut warnings, true, |args| {
+        let target = output.restore_default(|args| {
             assert_eq!(args, ["get-default-sink"]);
             Ok("headphones".into())
         });
         assert_eq!(target.unwrap(), "headphones");
-        assert!(warnings.is_empty());
 
         let mut restored = false;
-        let target = output.restore_default(&mut warnings, false, |args| match args {
+        let target = output.restore_default(|args| match args {
             ["get-default-sink"] => Ok("temporary".into()),
             ["set-default-sink", "speakers"] => {
                 restored = true;
@@ -356,6 +357,5 @@ mod tests {
         });
         assert_eq!(target.unwrap(), "speakers");
         assert!(restored);
-        assert!(warnings.is_empty());
     }
 }

@@ -11,12 +11,16 @@ function page() {
     .replace(/^\/\* ([a-z]+\.(?:js|css)) \*\/$/gm, (_, file) => player(file));
 }
 
+function scripts(html) {
+  return Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g), match => match[1]).join('\n');
+}
+
 // The browser uses classic scripts with a shared scope. Expose the standalone
 // codecs and scheduler to Node without starting the DOM or opening a socket.
 const audio = Function([
   "'use strict';",
   player('playout.js'), player('lossless.js'), player('music.js'), player('ima.js'),
-  'return {Playout, FlacDecoder, MusicDecoder, decodePCM24, decodeIMA};',
+  'return {Playout, FlacDecoder, MusicDecoder, decodePCM24, decodeIMA, imaSteps: steps};',
 ].join('\n'))();
 
-module.exports = { read, page, ...audio };
+module.exports = { read, page, scripts, ...audio };

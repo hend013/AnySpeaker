@@ -49,7 +49,7 @@ fn visuals(scheme: egui::Theme, p: &Palette) -> egui::Visuals {
     visuals.window_fill = rgb(p.surface);
     visuals.window_stroke.color = rgb(p.divider);
     visuals.faint_bg_color = rgb(p.surface);
-    visuals.code_bg_color = rgb(p.canvas);
+    visuals.code.bg_color = rgb(p.canvas);
     visuals.weak_text_color = Some(rgb(p.muted));
     visuals.hyperlink_color = rgb(p.accent_text);
     visuals.selection.bg_fill = rgb(p.accent);

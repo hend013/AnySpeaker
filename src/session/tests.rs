@@ -1,5 +1,5 @@
 use super::*;
-use crate::{brand, indicator, run, serve, ui};
+use crate::{indicator, run, serve, ui};
 use glib::translate::IntoGlib;
 use gtk::prelude::*;
 use soup::prelude::ServerExt;
@@ -46,10 +46,11 @@ fn output() -> String {
     run("pactl", &["get-default-sink"]).unwrap()
 }
 
-fn system_volume() -> (u64, u64, bool) {
+const FULL_VOLUME: (u64, u64, bool) = (65_536, 65_536, false);
+
+fn sink_volume(name: &str) -> (u64, u64, bool) {
     // pactl 16 produces JSON for list, but its single-property queries
     // still return localised text.
-    let name = output();
     let sinks: Vec<serde_json::Value> =
         serde_json::from_str(&run("pactl", &["--format=json", "list", "sinks"]).unwrap()).unwrap();
     let levels = sinks.iter().find(|s| s["name"] == name).unwrap();
@@ -138,6 +139,131 @@ async fn media_reply(
     response.unwrap()
 }
 
+// The sink name contains the PID and can be reused after a teardown. Check
+// the actual default sink's index so a newly created output cannot pass.
+fn streaming_sink_index() -> u32 {
+    let sink = output();
+    assert!(sink.starts_with("anyspeaker_"), "Unexpected output: {sink}");
+    run("pactl", &["list", "short", "sinks"])
+        .unwrap()
+        .lines()
+        .find_map(|line| {
+            let mut fields = line.split_whitespace();
+            let index = fields.next()?.parse().ok()?;
+            (fields.next()? == sink).then_some(index)
+        })
+        .expect("Missing AnySpeaker sink")
+}
+
+async fn preset_switches(
+    state: &State,
+    stop: &gtk::Button,
+    open: impl AsyncFn(&str) -> (Socket, Messages),
+) {
+    let (page, messages) = open("pair").await;
+    let paired = reply(state, &messages).await;
+    let id = paired.strip_prefix("paired:").unwrap();
+    page.send_text("switch");
+    assert_eq!(reply(state, &messages).await, "switch:ready");
+    assert_eq!(state.borrow().status(), "idle");
+    assert_eq!(output(), "isolated_test_output");
+    let original = sink_volume("isolated_test_output");
+
+    // A second listener would mask the loss of the last route reference.
+    for action in ["resume", "cancel", "timeout", "stop"] {
+        page.send_text("ping:1");
+        assert_eq!(reply(state, &messages).await, "pong:1");
+        let (stream, rx) = open(&format!("listen:{id}:pcm")).await;
+        fresh_audio(state, &stream, &rx, "pcm").await;
+        assert_eq!(state.borrow().counts(), (1, 1));
+        let sink = streaming_sink_index();
+        page.send_text("switch");
+        assert_eq!(reply(state, &messages).await, "switch:ready");
+        stream.close(1000, None);
+        until(|| {
+            let _ = poll(state);
+            state.borrow().status() == "connecting" && stop.get_visible()
+        })
+        .await;
+        glib::timeout_future(Duration::from_millis(150)).await;
+        let _ = poll(state);
+        assert_eq!(streaming_sink_index(), sink);
+        let start = Instant::now();
+        match action {
+            "resume" => {
+                // The output stays pinned even between playback sockets.
+                let name = output();
+                set_output("set-sink-volume", &["40%"]);
+                until(|| sink_volume(&name) == FULL_VOLUME).await;
+                // A WebRTC offer can go unanswered and fall back to Adaptive.
+                // Negotiation alone must not release the reserved output.
+                let (rtc, rx) = open(&format!("listen:{id}:resume:rtc256")).await;
+                assert!(reply(state, &rx).await.starts_with("v=0"));
+                glib::timeout_future(Duration::from_millis(150)).await;
+                assert_eq!(streaming_sink_index(), sink);
+                rtc.close(1000, None);
+                glib::timeout_future(Duration::from_millis(150)).await;
+                let _ = poll(state);
+                assert_eq!(streaming_sink_index(), sink);
+                let (next, rx) = open(&format!("listen:{id}:resume:music")).await;
+                fresh_audio(state, &next, &rx, "music").await;
+                assert_eq!(streaming_sink_index(), sink);
+                assert_eq!(sink_volume(&name), FULL_VOLUME);
+                next.close(1000, None);
+            }
+            "cancel" => page.send_text("switch:cancel"),
+            "timeout" => {} // The paired page never starts a replacement.
+            "stop" => stop.emit_clicked(),
+            _ => unreachable!(),
+        }
+        until(|| {
+            let _ = poll(state);
+            matches!(state.borrow().status(), "idle" | "warning")
+        })
+        .await;
+        // A forgotten hold would eventually restore audio on its own.
+        if action == "timeout" {
+            assert!(start.elapsed() >= protocol::SWITCH_TIMEOUT - Duration::from_secs(1));
+        } else {
+            assert!(start.elapsed() < protocol::SWITCH_TIMEOUT / 2, "{action}");
+        }
+        assert_eq!(output(), "isolated_test_output");
+        assert_eq!(sink_volume("isolated_test_output"), original);
+        assert!(!run("pactl", &["list", "short", "sinks"])
+            .unwrap()
+            .contains("anyspeaker_"));
+    }
+    let (retry, rx) = open(&format!("listen:{id}:resume:pcm")).await;
+    assert_eq!(reply(state, &rx).await, "stopped");
+    until(|| retry.state() == WebsocketState::Closed).await;
+    assert_eq!(retry.close_code(), 4001);
+    page.close(1000, None);
+    until(|| state.borrow().pairs.is_empty()).await;
+}
+
+async fn desktop_preview(state: &State, window: &gtk::Window, file: &str) {
+    if let Some(dir) = std::env::var_os("ANYSPEAKER_TEST_PREVIEWS") {
+        window.show();
+        for _ in 0..24 {
+            let _ = poll(state);
+            glib::timeout_future(Duration::from_millis(10)).await;
+        }
+        let image = gtk::cairo::ImageSurface::create(
+            gtk::cairo::Format::ARgb32,
+            window.allocated_width(),
+            window.allocated_height(),
+        )
+        .unwrap();
+        window.draw(&gtk::cairo::Context::new(&image).unwrap());
+        image
+            .write_to_png(
+                &mut std::fs::File::create(std::path::Path::new(&dir).join(file)).unwrap(),
+            )
+            .unwrap();
+        window.hide();
+    }
+}
+
 async fn paired_listeners(
     state: &State,
     stop: &gtk::Button,
@@ -151,16 +277,25 @@ async fn paired_listeners(
         ws.send_text(request);
         (ws, rx)
     };
+    let spectrum = find_widget(window.upcast_ref(), "spectrum").unwrap();
+    let paired = find_widget(window.upcast_ref(), "paired-icon").unwrap();
     let add = find_button(window.upcast_ref(), "add-device").unwrap();
     let copy = find_button(window.upcast_ref(), "copy-link").unwrap();
+    assert_eq!(copy.label().as_deref(), Some("Copy Share Link"));
+    // Exercise the reset after copying without replacing the desktop clipboard.
+    copy.set_label("Link copied");
     let warning = find_button(window.upcast_ref(), "firewall-warning").unwrap();
     assert!(!warning.get_visible());
     assert!(find_button(window.upcast_ref(), "firewall-setup").is_none());
     let (first, first_rx) = open("pair").await;
     let a = reply(state, &first_rx).await;
     until(|| add.get_visible() && !copy.get_visible()).await;
+    assert!(paired.get_visible() && !spectrum.get_visible());
+    desktop_preview(state, window, "desktop-paired.png").await;
     add.emit_clicked();
     until(|| copy.get_visible() && add.label().as_deref() == Some("Hide QR code")).await;
+    assert_eq!(copy.label().as_deref(), Some("Copy Share Link"));
+    assert!(!paired.get_visible() && !spectrum.get_visible());
     let (second, second_rx) = open("pair").await;
     let b = reply(state, &second_rx).await;
     until(|| !copy.get_visible() && add.label().as_deref() == Some("Add device")).await;
@@ -169,6 +304,19 @@ async fn paired_listeners(
     assert_ne!(a, b);
     assert_eq!(state.borrow().counts(), (2, 0));
     assert_eq!(output(), "isolated_test_output");
+    let disconnect =
+        |number| find_button(window.upcast_ref(), &format!("disconnect-device-{number}")).unwrap();
+    let one = disconnect(1);
+    let keep = disconnect(2);
+    for name in ["master-volume", "device-volume-1", "device-volume-2"] {
+        assert!(find_widget(window.upcast_ref(), name).is_none());
+    }
+    // A muted, unbalanced PC output must remain untouched even when
+    // AnySpeaker starts streaming at full volume.
+    set_output("set-sink-volume", &["16384", "32768"]);
+    set_output("set-sink-mute", &["1"]);
+    let original = (16_384, 32_768, true);
+    assert_eq!(sink_volume("isolated_test_output"), original);
 
     // An unanswered WebRTC offer must leave desktop audio alone. Cancel
     // negotiation and let the same paired page fall back to Adaptive.
@@ -188,6 +336,7 @@ async fn paired_listeners(
     assert!(state.borrow().devices().iter().all(|d| !d.playing));
     assert!(calls.try_recv().is_err());
     assert_eq!(output(), "isolated_test_output");
+    assert_eq!(sink_volume("isolated_test_output"), original);
     assert!(!run("pactl", &["list", "short", "sinks"])
         .unwrap()
         .contains("anyspeaker_"));
@@ -199,64 +348,45 @@ async fn paired_listeners(
     .await;
     assert_eq!(state.borrow().counts(), (2, 0));
 
-    let scale = |name| {
-        find_widget(window.upcast_ref(), name)
-            .unwrap()
-            .downcast::<gtk::Scale>()
-            .unwrap()
-    };
-    let master = scale("master-volume");
-    // A paired but idle page follows the physical output. Keep raw precision,
-    // balance and mute when the first stream takes over.
-    set_output("set-sink-volume", &["125%"]);
-    until(|| state.borrow().master.get() == 125).await;
-    until(|| {
-        let mut labels = Vec::new();
-        menu_labels(window.upcast_ref(), &mut labels);
-        labels.iter().any(|text| text == "125%")
-    })
-    .await;
-    assert_eq!(system_volume(), (81920, 81920, false));
-    set_output("set-sink-volume", &["16384", "32768"]);
-    until(|| master.value() == 50.).await;
-    set_output("set-sink-mute", &["1"]);
-    until(|| master.value() == 0.).await;
     let (pcm, pcm_rx) = open(&format!("listen:{a}:resume:gain:60:pcm")).await;
     let (music, music_rx) = open(&format!("listen:{b}:gain:80:music")).await;
     fresh_audio(state, &pcm, &pcm_rx, "pcm").await;
     fresh_audio(state, &music, &music_rx, "music").await;
     assert_eq!(state.borrow().counts(), (2, 2));
-    assert_eq!(system_volume(), (16384, 32768, true));
+    let sink = output();
+    assert!(sink.starts_with("anyspeaker_"));
+    assert_eq!(sink_volume(&sink), FULL_VOLUME);
+    assert_eq!(sink_volume("isolated_test_output"), original);
     let (number, peer) = state.borrow().udp_warning().unwrap();
     assert_eq!(peer, Ipv4Addr::LOCALHOST);
     assert_eq!(number, state.borrow().devices()[0].number);
     until(|| warning.get_visible()).await;
     assert!(warning.label().unwrap().contains("UDP 8090"));
-    master.set_value(75.);
-    until(|| system_volume() == (24576, 49152, false)).await;
-    set_output("set-sink-volume", &["100%"]);
-    until(|| master.value() == 100.).await;
-    // Only subscribed pages get the desktop fallback, via the pairing
-    // socket. Theme changes leave audio, controls and volume untouched.
-    let accent = state.borrow().accent();
+    // Old players only receive accent changes. New players get both colours
+    // together, including scheme changes with the same accent.
+    let theme = state.borrow().desktop_theme;
+    let accent = crate::palette::hex(theme.accent);
     first.send_text("theme");
-    assert_eq!(
-        reply(state, &first_rx).await,
-        format!("accent:{}", crate::palette::hex(accent))
-    );
-    state.borrow_mut().desktop_accent = Some([0xbf, 0x4c, 0x73]);
+    assert_eq!(reply(state, &first_rx).await, format!("accent:{accent}"));
+    state.borrow_mut().desktop_theme.accent = [0xbf, 0x4c, 0x73];
     assert_eq!(reply(state, &first_rx).await, "accent:#bf4c73");
-    state.borrow_mut().desktop_accent = Some(accent);
-    assert_eq!(
-        reply(state, &first_rx).await,
-        format!("accent:{}", crate::palette::hex(accent))
-    );
     assert!(second_rx.try_recv().is_err());
+    state.borrow_mut().desktop_theme.dark = false;
+    second.send_text("appearance");
+    assert_eq!(reply(state, &second_rx).await, "appearance:light:#bf4c73");
+    state.borrow_mut().desktop_theme.dark = true;
+    assert_eq!(reply(state, &second_rx).await, "appearance:dark:#bf4c73");
+    assert!(first_rx.try_recv().is_err());
+    state.borrow_mut().desktop_theme = theme;
+    assert_eq!(reply(state, &first_rx).await, format!("accent:{accent}"));
+    let scheme = if theme.dark { "dark" } else { "light" };
+    assert_eq!(
+        reply(state, &second_rx).await,
+        format!("appearance:{scheme}:{accent}")
+    );
     let (duplicate, duplicate_rx) = open(&format!("listen:{a}:music")).await;
     assert_eq!(reply(state, &duplicate_rx).await, protocol::PAIR_BUSY);
     duplicate.close(1000, None);
-    let sink = output();
-    assert!(sink.starts_with("anyspeaker_"));
     let volume = |token: &str| {
         state
             .borrow()
@@ -270,89 +400,62 @@ async fn paired_listeners(
     pcm.send_text("volume:25");
     assert_eq!(reply(state, &pcm_rx).await, "volume:25");
     assert_eq!((volume(a), volume(b)), (25, 80));
-    // Drive both GTK sliders and the pairing protocol. The master changes
-    // the effective gain but never moves either personal slider.
+    // Older clients can still update their own level via the pairing protocol.
     first.send_text("mixer");
     second.send_text("mixer");
     assert_eq!(reply(state, &first_rx).await, "mix:0:25:100");
     assert_eq!(reply(state, &second_rx).await, "mix:0:80:100");
-    pcm.send_text("master:1:20"); // The playback socket cannot change the master.
+    pcm.send_text("master:1:20");
     first.send_text("master:0");
     first.send_text("level:1:35");
     assert_eq!(reply(state, &first_rx).await, "mix:1:35:100");
     second.send_text("name:Kitchen");
     assert_eq!(reply(state, &second_rx).await, "named:Kitchen");
-    let one = scale("device-volume-1");
-    let two = scale("device-volume-2");
 
     until(|| {
         let mut labels = Vec::new();
         menu_labels(window.upcast_ref(), &mut labels);
-        one.value() == 35. && labels.iter().any(|text| text == "Kitchen")
+        labels.iter().any(|text| text == "Kitchen")
     })
     .await;
-    assert_eq!(two.value(), 80.);
-    assert_eq!(master.value(), 100.);
-    // While the QR code covers the mixer, a phone can still change its
-    // level. Reuse the same slider and show the newest value on return.
+    assert_eq!((volume(a), volume(b)), (35, 80));
+    assert_eq!(sink_volume(&sink), FULL_VOLUME);
+    // Showing the QR code and restoring the device list should preserve
+    // the disconnect buttons and any level changes from older players.
     add.emit_clicked();
     until(|| copy.get_visible()).await;
+    assert!(spectrum.get_visible() && !paired.get_visible());
+    desktop_preview(state, window, "desktop-add.png").await;
     first.send_text("level:2:47");
     assert_eq!(reply(state, &first_rx).await, "mix:2:47:100");
     add.emit_clicked();
-    until(|| !copy.get_visible() && one.value() == 47.).await;
-    assert_eq!(scale("device-volume-1"), one);
-    one.set_value(35.);
-    assert_eq!(reply(state, &first_rx).await, "mix:2:35:100");
-    two.set_value(70.);
-    assert_eq!(reply(state, &second_rx).await, "mix:0:70:100");
+    until(|| !copy.get_visible()).await;
+    assert_eq!(volume(a), 47);
+    assert_eq!(disconnect(1), one);
+    assert_eq!(disconnect(2), keep);
+    first.send_text("level:3:35");
+    assert_eq!(reply(state, &first_rx).await, "mix:3:35:100");
+    second.send_text("level:1:70");
+    assert_eq!(reply(state, &second_rx).await, "mix:1:70:100");
     assert!(first_rx.try_recv().is_err());
-    master.set_value(50.);
-    assert_eq!(reply(state, &first_rx).await, "mix:2:35:50");
-    assert_eq!(reply(state, &second_rx).await, "mix:0:70:50");
-    assert_eq!((volume(a), volume(b)), (35, 70));
-    until(|| system_volume() == (32768, 32768, false)).await;
+    // Restore both channels and mute independently after external changes.
+    set_output("set-sink-volume", &["16384", "81920"]);
+    until(|| sink_volume(&sink) == FULL_VOLUME).await;
     set_output("set-sink-mute", &["1"]);
-    assert_eq!(reply(state, &first_rx).await, "mix:2:35:0");
-    assert_eq!(reply(state, &second_rx).await, "mix:0:70:0");
-    until(|| master.value() == 0.).await;
-    assert_eq!(system_volume(), (32768, 32768, true));
-    // A phone unmutes the PC and changes its actual output. Both subscribed
-    // pages and the desktop follow without changing either personal level.
-    first.send_text("master:3:75");
-    assert_eq!(reply(state, &first_rx).await, "mix:3:35:75");
-    assert_eq!(reply(state, &second_rx).await, "mix:0:70:75");
-    until(|| master.value() == 75. && system_volume() == (49152, 49152, false)).await;
-    assert_eq!((one.value(), two.value()), (35., 70.));
-    set_output("set-sink-volume", &["50%"]);
-    assert_eq!(reply(state, &first_rx).await, "mix:3:35:50");
-    assert_eq!(reply(state, &second_rx).await, "mix:0:70:50");
-    until(|| master.value() == 50.).await;
-    if let Some(dir) = std::env::var_os("ANYSPEAKER_TEST_PREVIEWS") {
-        window.show();
-        for _ in 0..24 {
-            let _ = poll(state);
-            glib::timeout_future(Duration::from_millis(10)).await;
-        }
-        let image = gtk::cairo::ImageSurface::create(
-            gtk::cairo::Format::ARgb32,
-            window.allocated_width(),
-            window.allocated_height(),
-        )
-        .unwrap();
-        window.draw(&gtk::cairo::Context::new(&image).unwrap());
-        image
-            .write_to_png(
-                &mut std::fs::File::create(std::path::Path::new(&dir).join("desktop-mixer.png"))
-                    .unwrap(),
-            )
-            .unwrap();
-        window.hide();
+    until(|| sink_volume(&sink) == FULL_VOLUME).await;
+    // Acknowledge an older phone's request without changing any levels.
+    first.send_text("master:4:75");
+    assert_eq!(reply(state, &first_rx).await, "mix:4:35:100");
+    assert!(second_rx.try_recv().is_err());
+    assert_eq!(sink_volume(&sink), FULL_VOLUME);
+    assert_eq!(sink_volume("isolated_test_output"), original);
+    assert_eq!((volume(a), volume(b)), (35, 70));
+    for name in ["device-volume-1", "device-volume-2"] {
+        assert!(find_widget(window.upcast_ref(), name).is_none());
     }
-    master.set_value(100.);
-    one.set_value(25.);
-    assert_eq!(reply(state, &first_rx).await, "mix:3:25:100");
-    assert_eq!(reply(state, &second_rx).await, "mix:0:70:100");
+    desktop_preview(state, window, "desktop-mixer.png").await;
+    first.send_text("level:5:25");
+    assert_eq!(reply(state, &first_rx).await, "mix:5:25:100");
     // A listener cannot turn sharing back on after the desktop disables it.
     first.send_text("now");
     first.send_text("ping:1");
@@ -405,11 +508,11 @@ async fn paired_listeners(
     .await;
     assert_eq!(state.borrow().counts(), (2, 1));
     // A stopped page must not change the PC output through another listener.
-    second.send_text("master:1:5");
-    assert_eq!(reply(state, &second_rx).await, "mix:1:70:100");
-    assert_eq!(state.borrow().master.get(), 100);
-    two.set_value(65.);
-    assert_eq!(reply(state, &second_rx).await, "mix:1:65:100");
+    second.send_text("master:2:5");
+    assert_eq!(reply(state, &second_rx).await, "mix:2:70:100");
+    assert_eq!(sink_volume(&sink), FULL_VOLUME);
+    second.send_text("level:3:65");
+    assert_eq!(reply(state, &second_rx).await, "mix:3:65:100");
     fresh_audio(state, &pcm, &pcm_rx, "pcm").await;
     let (music, music_rx) = open(&format!("listen:{b}:music")).await;
     fresh_audio(state, &music, &music_rx, "music").await;
@@ -417,10 +520,8 @@ async fn paired_listeners(
     assert_eq!((volume(a), volume(b)), (25, 65));
     assert_eq!(state.borrow().devices()[1].label, "Kitchen");
     until(|| stop.get_visible() && stop.label().as_deref() == Some("Stop all")).await;
+    // A change racing Stop must never propagate to the original output.
     set_output("set-sink-volume", &["40960", "40960"]);
-    assert_eq!(reply(state, &first_rx).await, "mix:3:25:63");
-    assert_eq!(reply(state, &second_rx).await, "mix:1:65:63");
-    until(|| master.value() == 63.).await;
     stop.emit_clicked();
     assert_eq!(reply(state, &pcm_rx).await, "stopped");
     assert_eq!(reply(state, &music_rx).await, "stopped");
@@ -431,27 +532,27 @@ async fn paired_listeners(
     .await;
     assert_eq!(state.borrow().counts(), (2, 0));
     assert_eq!(output(), "isolated_test_output");
-    assert_eq!(system_volume(), (40960, 40960, false));
+    assert_eq!(sink_volume("isolated_test_output"), original);
     until(|| !warning.get_visible()).await;
     assert!(state.borrow().udp_warning().is_none());
-    first.send_text("master:4:15");
-    assert_eq!(reply(state, &first_rx).await, "mix:4:25:63");
-    assert_eq!(state.borrow().master.get(), 63);
-    // Dragging while idle changes the original output and both master hints.
-    for value in [42., 30., 90., 100.] {
-        master.set_value(value);
-    }
-    until(|| system_volume() == (65536, 65536, false)).await;
-    assert_eq!(reply(state, &first_rx).await, "mix:4:25:100");
-    assert_eq!(reply(state, &second_rx).await, "mix:1:65:100");
+    first.send_text("master:6:15");
+    assert_eq!(reply(state, &first_rx).await, "mix:6:25:100");
+    assert_eq!(sink_volume("isolated_test_output"), original);
     for (ws, rx) in [(&first, &first_rx), (&second, &second_rx)] {
         ws.send_text("ping:3");
         assert_eq!(reply(state, rx).await, "pong:3");
     }
 
+    // Amplification on the physical output must not reach the next stream.
+    set_output("set-sink-volume", &["125%"]);
+    set_output("set-sink-mute", &["0"]);
+    let amplified = (81_920, 81_920, false);
+    assert_eq!(sink_volume("isolated_test_output"), amplified);
     // A manual Play by one listener must not clear the other's Stop barrier.
     let (pcm, pcm_rx) = open(&format!("listen:{a}:pcm")).await;
     fresh_audio(state, &pcm, &pcm_rx, "pcm").await;
+    assert_eq!(sink_volume(&output()), FULL_VOLUME);
+    assert_eq!(sink_volume("isolated_test_output"), amplified);
     let (_retry, retry_rx) = open(&format!("listen:{b}:resume:music")).await;
     assert_eq!(reply(state, &retry_rx).await, "stopped");
     let (_legacy, legacy_rx) = open("resume:music").await;
@@ -480,14 +581,13 @@ async fn paired_listeners(
     assert_eq!(reply(state, &expired_rx).await, protocol::LOST_PAIR);
     expired.close(1000, None);
     assert_eq!(state.borrow().counts(), (1, 1));
-    until(|| find_widget(window.upcast_ref(), "device-volume-1").is_none()).await;
-    assert_eq!(scale("device-volume-2"), two);
+    until(|| find_widget(window.upcast_ref(), "disconnect-device-1").is_none()).await;
+    assert_eq!(disconnect(2), keep);
     fresh_audio(state, &music, &music_rx, "music").await;
     assert_eq!(output(), sink);
 
     // Disconnect a second "Kitchen" from the same IP, first idle and then
     // streaming. A stale click must never select the surviving row.
-    let keep = find_button(window.upcast_ref(), "disconnect-device-2").unwrap();
     for (number, playing) in [(3, false), (4, true)] {
         let (page, page_rx) = open("pair").await;
         let paired = reply(state, &page_rx).await;
@@ -532,11 +632,12 @@ async fn paired_listeners(
         if let Some(ws) = stream {
             assert_eq!(ws.close_code(), protocol::DISCONNECTED);
         }
-        assert_eq!(scale("device-volume-2"), two);
+        assert_eq!(disconnect(2), keep);
         assert_eq!(volume(b), 65);
         fresh_audio(state, &music, &music_rx, "music").await;
         assert_eq!(output(), sink);
     }
+    desktop_preview(state, window, "desktop-streaming.png").await;
     // A legacy page occupies a slot while negotiating, but must not
     // change the displayed codec or count as a second playing device.
     let (legacy, legacy_rx) = open("rtc").await;
@@ -574,6 +675,9 @@ async fn paired_listeners(
         .unwrap()
         .contains("anyspeaker_"));
     assert_eq!(state.borrow().warning, None);
+    assert_eq!(sink_volume("isolated_test_output"), amplified);
+
+    preset_switches(state, stop, &open).await;
 
     // A phone changing network may lose its pairing socket before its audio
     // socket, or retry while the old socket still looks connected.
@@ -698,16 +802,15 @@ fn desktop_session() {
     let fixture = std::fs::read_to_string(format!("{runtime}/phone.json")).unwrap();
     let report = format!("diag:{fixture}");
     let state = State::default();
-    let _volume = state.borrow().master.watch();
     let native = ui::direct_capture_option();
     assert!(!native.is_active());
     let origin = "http://127.0.0.1";
     let priority = ui::wifi_priority_option();
     assert!(priority.is_active());
-    // Use a placeholder image and a loopback URL for the window activation checks.
+    // Size the QR pane as it appears in the app without exposing a live link.
     let window = ui::build(
         origin,
-        &brand::icon(32).unwrap(),
+        &ui::pairing_code(ui::PREVIEW_LINK).unwrap(),
         &native,
         &priority,
         state.clone(),
@@ -754,7 +857,11 @@ fn desktop_session() {
     );
     let logs = find_button(&menu, "open-diagnostics").unwrap();
     assert!(!logs.is_sensitive());
-    assert!(priority.ancestor(gtk::Popover::static_type()).is_none());
+    assert_eq!(
+        find_widget(&menu, "wifi-priority").as_ref(),
+        Some(priority.upcast_ref())
+    );
+    assert!(find_widget(window.upcast_ref(), "wifi-priority").is_none());
     assert_eq!(window.title().as_deref(), Some("AnySpeaker"));
     assert_eq!(stop_button.label().as_deref(), Some("Stop"));
     window.show_all();
@@ -783,7 +890,6 @@ fn desktop_session() {
     };
     glib::MainContext::default().block_on(async {
         // As for the page and icons, always send a version parameter.
-        // soup3 0.5.0 expects a non-null query table in the handler.
         for (file, expected) in [
             ("opus.wasm", include_bytes!("../../assets/opus.wasm").as_slice()),
             ("opus-LICENSE.txt", include_bytes!("../../assets/opus-LICENSE.txt").as_slice()),
@@ -806,16 +912,12 @@ fn desktop_session() {
         .unwrap();
         let (tx, registered) = mpsc::channel::<String>();
         let object = bus
-            .register_object(
-                "/StatusNotifierWatcher",
-                &info.lookup_interface(watcher).unwrap(),
-                move |_, _, _, _, _, args, invocation| {
-                    let _ = tx.send(args.child_get(0));
-                    invocation.return_value(None);
-                },
-                |_, _, _, _, _| unreachable!(),
-                |_, _, _, _, _, _| false,
-            )
+            .register_object("/StatusNotifierWatcher", &info.lookup_interface(watcher).unwrap())
+            .method_call(move |_, _, _, _, _, args, invocation| {
+                let _ = tx.send(args.child_get(0));
+                invocation.return_value(None);
+            })
+            .build()
             .unwrap();
         let owner = gio::bus_own_name_on_connection(
             &bus,
@@ -922,6 +1024,7 @@ fn desktop_session() {
             until(|| stop_button.get_visible()).await;
             assert!(stop_button.is_sensitive());
             assert!(!native.is_sensitive());
+            assert!(!priority.is_sensitive());
             if index == 0 {
                 ages.sort_unstable();
                 assert!(ages[ages.len()/2] < u32::MAX);
@@ -1027,6 +1130,8 @@ fn desktop_session() {
                 assert!(gio::spawn_blocking(|| crate::activate_running_window(Some("test_TIME0")))
                     .await.unwrap());
                 assert!(window.is_visible());
+                let spectrum = find_widget(window.upcast_ref(), "spectrum").unwrap();
+                until(|| spectrum.is_mapped() && spectrum.allocated_height() >= 100).await;
                 window.hide();
                 let _ = poll(&state);
                 assert!(!state.borrow().stopped_by_pc);
@@ -1050,11 +1155,19 @@ fn desktop_session() {
                 let mut requests=0;
                 {
                     let mut session=state.borrow_mut();
-                    let active=session.active.first_mut().unwrap();
+                    let (publish, levels)=tokio::sync::watch::channel([0;40]);
+                    let live=std::mem::replace(&mut session.active[0].levels, levels);
+                    // Several updates can arrive before either UI samples the
+                    // latest one. Drawing locally must leave it fresh for the phone.
+                    publish.send([10;40]).unwrap();
+                    publish.send([90;40]).unwrap();
+                    assert_eq!(session.levels(), [90;40]);
+                    let active=&mut session.active[0];
                     assert!(active.flow.under_pressure());
-                    active.new_levels=true;
+                    assert!(active.levels.has_changed().unwrap());
                     assert!(active.visualiser().is_none());
-                    assert!(!active.new_levels);
+                    assert!(!active.levels.has_changed().unwrap());
+                    active.levels=live;
                 }
                 for (kind, b) in rx.try_iter() {
                     if b==b"ack?" { requests+=1; }
@@ -1085,7 +1198,7 @@ fn desktop_session() {
             } else if *mode == "pcm24" {
                 // A signal below one 16-bit step must survive the actual
                 // virtual sink, monitor, spectrum and WebSocket path.
-                let tone = gst::parse_launch(&format!(
+                let tone = gst::parse::launch(&format!(
                     "audiotestsrc is-live=true wave=sine freq=500 volume=0.00001 ! \
                      audio/x-raw,format=F32LE,rate=48000,channels=2 ! pulsesink device={}",
                     output()
@@ -1145,6 +1258,7 @@ fn desktop_session() {
             assert!(indicator_visible(&bus).await);
             // Stop disappears before the route is ready for capture changes.
             until(|| native.is_sensitive()).await;
+            assert!(priority.is_sensitive());
             assert!(!stop_button.get_visible());
             if index == 0 || index == 4 {
                 // A phone that missed the stop message must not restart audio.

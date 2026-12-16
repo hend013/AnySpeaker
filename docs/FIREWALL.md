@@ -13,7 +13,7 @@ Pairing, audio, controls and optional diagnostics stay on your network. Keep the
 
 The app binds to a private IPv4 address. All WebRTC connections share UDP 8090. The UDP socket opens for the first WebRTC listener and closes when the last one leaves. Each receiving device chooses its own source port. If you use device-specific firewall rules, check each device separately. AnySpeaker needs no external relay, inbound public access, router port forwarding or wide range of media ports. Now-playing details and cover previews use the existing local connection. Sharing is on by default, so the PC may make outbound HTTPS requests for online covers during playback. No extra inbound rule is needed. Keep the firewall enabled. The pairing page, controls and Adaptive audio use unencrypted HTTP and WebSocket, so use only a network you trust.
 
-**If the page opens but WebRTC stalls**, choose **Adaptive**. If the stream has stopped, select **Play**. That keeps audio on the existing TCP connection. If the page cannot open, first check the latest QR code, the address in the link and whether guest Wi-Fi, client isolation or a VPN separates the devices. A desktop firewall exception cannot fix an isolated Wi-Fi network. Avoid public networks and leave managed networks to their administrator.
+**If the page opens but WebRTC stalls**, choose **Adaptive**. If the stream has stopped, select **Start Stream**. That keeps audio on the existing TCP connection. If the page cannot open, first check the latest QR code, the address in the link and whether guest Wi-Fi, client isolation or a VPN separates the devices. A desktop firewall exception cannot fix an isolated Wi-Fi network. Avoid public networks and leave managed networks to their administrator.
 
 ## Linux
 

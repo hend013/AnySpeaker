@@ -10,9 +10,13 @@ use std::{
 };
 
 // Measurements are scoped to this listener and this consent interval.
-// Never stall audio while the logging thread is taking a snapshot.
+// Skip even a try_lock on the audio path when diagnostics are off. The
+// relaxed flags are hints only. The option under the lock determines consent.
 #[derive(Default)]
-pub struct Stages(Mutex<Option<StageReport>>);
+pub struct Stages {
+    enabled: AtomicBool,
+    window: Mutex<Option<StageReport>>,
+}
 
 #[derive(Default, Serialize)]
 pub struct StageReport {
@@ -25,7 +29,20 @@ pub struct StageReport {
 
 impl Stages {
     pub fn sharing(&self, enabled: bool) {
-        *self.0.lock().unwrap() = enabled.then(StageReport::default);
+        let mut window = self.window.lock().unwrap();
+        *window = enabled.then(StageReport::default);
+        self.enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    fn update(&self, record: impl FnOnce(&mut StageReport)) {
+        if !self.enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Ok(mut guard) = self.window.try_lock() {
+            if let Some(s) = guard.as_mut() {
+                record(s);
+            }
+        }
     }
 
     pub fn observe(
@@ -35,29 +52,25 @@ impl Stages {
         skipped: u32,
         bitrate: Option<u32>,
     ) {
-        if let Ok(mut guard) = self.0.try_lock() {
-            if let Some(s) = guard.as_mut() {
-                s.capture_interval_max_us = s
-                    .capture_interval_max_us
-                    .max(capture_interval.as_micros() as u64);
-                s.encode_max_us = s.encode_max_us.max(encoding.as_micros() as u64);
-                s.skipped_packets += u64::from(skipped);
-                s.bitrate_bps = bitrate;
-            }
-        }
+        self.update(|s| {
+            s.capture_interval_max_us = s
+                .capture_interval_max_us
+                .max(capture_interval.as_micros() as u64);
+            s.encode_max_us = s.encode_max_us.max(encoding.as_micros() as u64);
+            s.skipped_packets += u64::from(skipped);
+            s.bitrate_bps = bitrate;
+        });
     }
 
     pub fn dispatch(&self, delay: Duration, skipped: bool) {
-        if let Ok(mut guard) = self.0.try_lock() {
-            if let Some(s) = guard.as_mut() {
-                s.dispatch_max_us = s.dispatch_max_us.max(delay.as_micros() as u64);
-                s.skipped_packets += u64::from(skipped);
-            }
-        }
+        self.update(|s| {
+            s.dispatch_max_us = s.dispatch_max_us.max(delay.as_micros() as u64);
+            s.skipped_packets += u64::from(skipped);
+        });
     }
 
     pub fn take(&self) -> StageReport {
-        self.0
+        self.window
             .lock()
             .unwrap()
             .as_mut()
@@ -100,6 +113,7 @@ impl RtpWindow {
 
 #[derive(Default)]
 pub struct RtpMonitor {
+    enabled: AtomicBool,
     window: Mutex<Option<RtpWindow>>,
     pub high_priority: AtomicBool,
 }
@@ -112,6 +126,7 @@ impl RtpMonitor {
                 previous: None,
                 report: RtpReport::default(),
             });
+            self.enabled.store(enabled, Ordering::Relaxed);
         }
     }
 
@@ -127,6 +142,9 @@ impl RtpMonitor {
 
     pub fn packet(&self) {
         // Never wait for a diagnostic read on the streaming thread.
+        if !self.enabled.load(Ordering::Relaxed) {
+            return;
+        }
         if let Ok(mut window) = self.window.try_lock() {
             if let Some(w) = window.as_mut() {
                 w.packet(Instant::now());
@@ -343,10 +361,12 @@ mod tests {
         let r = m.take_report().unwrap();
         assert_eq!((r.resyncs, r.max_interval_us), (1, 0));
         m.sharing(false);
+        m.packet();
         assert!(m.take_report().is_none());
         m.sharing(true);
-        packet(100);
-        assert_eq!(m.take_report().unwrap().max_interval_us, 0);
+        m.packet();
+        let r = m.take_report().unwrap();
+        assert_eq!((r.packets, r.max_interval_us), (1, 0));
     }
     #[test]
     fn pressure_clears_when_the_queue_drains() {

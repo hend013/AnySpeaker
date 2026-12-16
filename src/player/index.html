@@ -1,56 +1,108 @@
 <!doctype html>
-<html lang="en" data-accent="{{accent}}"><meta charset="utf-8">
+<html lang="en" data-accent="{{accent}}" data-scheme="{{scheme}}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf9f6">
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#242321">
+<meta name="color-scheme" content="{{scheme}}">
+<meta name="theme-color" content="{{canvas}}">
 <title>AnySpeaker</title>
 <link rel="icon" type="image/png" sizes="1024x1024" href="/anyspeaker.png?v=5">
 <link rel="apple-touch-icon" href="/anyspeaker.png?v=5">
 <meta name="apple-mobile-web-app-title" content="AnySpeaker">
+<script>
+'use strict';
+/* theme.js */
+</script>
 <style>
 /* style.css */
 </style>
 <main>
 <header>
 <div class="brand">
-<picture>
-<source media="(prefers-color-scheme: light)" srcset="data:image/png;base64,{{header_light}}">
-<img src="data:image/png;base64,{{header_dark}}" width="32" height="32" alt="">
-</picture>
+<img class="on-light" src="data:image/png;base64,{{header_light}}" width="32" height="32" alt="">
+<img class="on-dark" src="data:image/png;base64,{{header_dark}}" width="32" height="32" alt="">
 <h1>AnySpeaker</h1>
 </div>
-<small>48 kHz · Stereo</small>
 <button id="settings" aria-label="Settings" aria-haspopup="dialog" aria-controls="options">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.6 2.6 2 .9L19 4l2 3.5-2 1.9.3 2.6 2.7 1-1 4-2.8-.2-1.6 1.8.5 2.4-3.8 1-1.3-2.3L10 20l-1.7 2-3.4-2 1.1-2.6-1.3-1.8-2.7.1-.5-4 2.6-.8.6-2.2L3 6.6 6 4l2 1.4 1.5-.9Z"/><circle cx="12" cy="12" r="3.3"/></svg>
 </button></header>
+<div class="stream">
 <div id="nowPlaying" role="group" aria-label="Now playing" hidden>
 <img id="cover" alt="" decoding="async" hidden>
+<div class="trackColumn">
 <div id="trackDetails" aria-live="polite" aria-atomic="true">
 <div id="trackByline"><span id="trackState"></span><bdi id="trackSource"></bdi></div>
 <h2 id="trackTitle" dir="auto"></h2>
 <div id="trackArtist" dir="auto"></div>
 <div id="trackAlbum" dir="auto"></div>
 </div>
+<button id="trackToggle" type="button" aria-controls="trackDetails" aria-expanded="false" hidden>
+<span id="trackToggleLabel">Show more</span>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+</button>
 </div>
-<div class="spectrum"><canvas id="spectrum" width="800" height="300" aria-label="Live audio spectrum"></canvas></div>
+</div>
+<div class="signal">
+<div class="spectrum" hidden><canvas id="spectrum" width="800" height="300" aria-label="Live audio spectrum"></canvas></div>
+<div class="origin">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
 <p id="status" role="status" data-computer="{{computer_name}}">Pairing…</p>
+<bdi class="reconnectHost">{{computer_name}}</bdi>
+</div>
+</div>
+<template id="pairedTemplate">
+<span class="paired"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Paired successfully <bdi>{{computer_name}}</bdi></span>
+</template>
+<template id="closedTemplate">
+<span class="closedMessage">
+<svg viewBox="0 0 28 28" aria-hidden="true">
+<path d="M2 8V4a2 2 0 0 1 2-2h4m12 0h4a2 2 0 0 1 2 2v4m0 12v4a2 2 0 0 1-2 2h-4M8 26H4a2 2 0 0 1-2-2v-4"/>
+<path d="M7 7h5v5H7zM16 7h5v5h-5zM7 16h5v5H7zM16 16h2v2h3v3m-5 0h.1"/>
+</svg>
+Connection closed
+<span>Open AnySpeaker on <bdi>{{computer_name}}</bdi> and scan the QR code again.</span>
+</span>
+</template>
 <div id="fallback" role="status" hidden></div>
-<div id="outputHint">PC audio will switch to this device.<br>Others can scan the same code to join.</div>
 <div id="nameHome">
 <label id="nameRow" for="deviceName">Device name
 <input id="deviceName" type="text" placeholder="Automatic" maxlength="32" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-description="Shown on your PC while paired. Clear to restore the automatic name.">
 </label>
 </div>
-<div id="stats" hidden></div>
 <div id="quality" hidden></div>
-<div id="remote" role="group" aria-label="Playback controls" hidden>
-<div id="timeline" hidden>
-<span id="elapsed"></span>
-<input id="seek" aria-label="Seek on computer" aria-description="Changes playback for all listeners" type="range" min="0" max="1" step="any" value="0" autocomplete="off" hidden disabled>
-<progress id="progress" aria-label="Playback progress" max="1" value="0" hidden></progress>
-<span id="duration"></span>
+<div id="stats" hidden></div>
+<button id="toggle">Start Stream</button><audio playsinline autoplay></audio>
 </div>
+<section>
+<div class="presetOptions">
+<fieldset id="presets" aria-describedby="presetHint">
+<legend>Playback preset</legend>
+<div class="choices">
+<label><input type="radio" name="preset" id="auto" aria-labelledby="autoLabel" aria-describedby="autoDescription" checked><span>
+<b id="autoLabel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8M21 10v4"/></svg>Auto</b>
+<small id="autoDescription">Low delay</small></span></label>
+<label><input type="radio" name="preset" id="video" aria-labelledby="videoLabel" aria-describedby="videoDescription"><span>
+<b id="videoLabel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3Z" fill="currentColor"/></svg>Video</b>
+<small id="videoDescription">Lip sync</small></span></label>
+<label><input type="radio" name="preset" id="music" aria-labelledby="musicLabel" aria-describedby="musicDescription"><span>
+<b id="musicLabel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-3v12M9 10l11-3"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/></svg>Music</b>
+<small id="musicDescription">Lossless</small></span></label>
+<label><input type="radio" name="preset" id="smooth" aria-labelledby="smoothLabel" aria-describedby="smoothDescription"><span>
+<b id="smoothLabel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8 16a6 6 0 0 1 8 0M12 20h.01"/></svg>Smooth</b>
+<small id="smoothDescription">Stability</small></span></label>
+</div>
+</fieldset>
+<small id="presetHint" role="status" hidden></small>
+<small id="musicNote" role="status" hidden>Opus decoder unavailable. Using Compressed stereo.</small>
+</div>
+<div class="speakerOptions">
+<label class="share" for="eq">Speaker EQ · Clear vocals
+<input id="eq" class="switch" type="checkbox" role="switch" autocomplete="off"></label>
+<button id="test">Test speaker</button>
+</div>
+</section>
+<small id="guidance" role="status">If audio cuts out, keep this page in the foreground.</small>
+<div id="remote" class="dock" role="group" aria-labelledby="mediaControlsTitle" hidden>
+<div class="playerCard">
+<h2 id="mediaControlsTitle">Media Player Controls</h2>
 <div class="transportKeys" role="group" aria-label="Computer media">
 <button id="previousTrack" aria-label="Previous track" disabled>
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M19 5 8 12l11 7Z"/></svg>
@@ -62,65 +114,50 @@
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M5 5l11 7-11 7Z"/></svg>
 </button>
 </div>
+<div id="timeline" hidden>
+<span id="elapsed"></span>
+<input id="seek" aria-label="Seek on computer" aria-description="Changes playback for all listeners" type="range" min="0" max="1" step="any" value="0" autocomplete="off" hidden disabled>
+<progress id="progress" aria-label="Playback progress" max="1" value="0" hidden></progress>
+<span id="duration"></span>
+</div>
 <small id="mediaStatus" role="status"></small>
-<small id="masterLabel">Master volume · All listeners</small>
-<div class="masterVolume" role="group" aria-labelledby="masterLabel">
-<button id="volumeDown" aria-label="Lower master volume">
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zm13 3h6"/></svg>
-</button>
-<input id="volume" type="range" min="0" max="100" step="1" value="100" aria-labelledby="masterLabel" aria-describedby="deviceLevel" autocomplete="off">
-<output id="volumeLevel" for="volume" aria-hidden="true">100%</output>
-<button id="volumeUp" aria-label="Raise master volume">
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zm13 3h6m-3-3v6"/></svg>
-</button>
 </div>
-<small id="deviceLevel" role="status" hidden></small>
 </div>
-<button id="toggle">Play</button><audio playsinline autoplay></audio>
-<small id="guidance" role="status">If audio cuts out, keep this page in the foreground.</small>
-<section>
-<fieldset id="presets" aria-describedby="presetHint">
-<legend>Playback preset</legend>
-<div class="choices">
-<label><input type="radio" name="preset" id="auto" aria-labelledby="autoLabel" aria-describedby="autoDescription" checked><span>
-<b id="autoLabel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8M21 10v4"/></svg>Auto</b>
-<small id="autoDescription">Low delay</small></span></label>
-<label><input type="radio" name="preset" id="video" aria-labelledby="videoLabel" aria-describedby="videoDescription"><span>
-<b id="videoLabel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3Z" fill="currentColor"/></svg>Video</b>
-<small id="videoDescription">Keeps voices in sync</small></span></label>
-<label><input type="radio" name="preset" id="music" aria-labelledby="musicLabel" aria-describedby="musicDescription"><span>
-<b id="musicLabel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-3v12M9 10l11-3"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/></svg>Music</b>
-<small id="musicDescription">Lossless stereo</small></span></label>
-<label><input type="radio" name="preset" id="smooth" aria-labelledby="smoothLabel" aria-describedby="smoothDescription"><span>
-<b id="smoothLabel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8 16a6 6 0 0 1 8 0M12 20h.01"/></svg>Smooth</b>
-<small id="smoothDescription">Fewer dropouts</small></span></label>
-</div>
-</fieldset>
-<small id="presetHint" role="status"></small>
-<small id="musicNote" role="status" hidden>Opus decoder unavailable. Using Compressed stereo.</small>
-<label class="share" for="eq">Speaker EQ · Clear vocals
-<input id="eq" class="switch" type="checkbox" role="switch" autocomplete="off"></label>
-<button id="test">Test speaker</button>
-</section>
+<dialog id="stopPrompt" aria-labelledby="stopTitle" aria-describedby="stopNote">
+<h2 id="stopTitle">Stop streaming?</h2>
+<p id="stopNote">Only this device will stop playing. Stay paired to keep its device name.</p>
+<button id="stopOnly">Stop and stay paired</button>
+<button id="stopDisconnect">Stop and disconnect</button>
+<button id="cancelStop" autofocus>Cancel</button>
+</dialog>
 <dialog id="options" aria-labelledby="settingsTitle">
 <header><h2 id="settingsTitle">Settings</h2><button id="done" autofocus>Done</button></header>
 <div id="settingsName"></div>
-<label class="share" for="showStats">Show playback stats
-<input id="showStats" class="switch" type="checkbox" role="switch" autocomplete="off" aria-controls="stats"></label>
 <label class="share" for="showQuality">Show connection quality
-<input id="showQuality" class="switch" type="checkbox" role="switch" autocomplete="off" aria-controls="quality"></label>
+<input id="showQuality" class="switch" type="checkbox" role="switch" autocomplete="off" aria-controls="quality stats statsOption"></label>
+<label class="share" id="statsOption" for="showStats" hidden>Show playback stats
+<input id="showStats" class="switch" type="checkbox" role="switch" autocomplete="off" aria-controls="stats"></label>
 <label class="share" for="lowPower">Low power mode
 <input id="lowPower" class="switch" type="checkbox" role="switch" autocomplete="off" aria-describedby="powerNote"></label>
 <small id="powerNote">Refresh the spectrum less often on this device.</small>
-<details><summary id="diagnostics">Playback diagnostics</summary>
+<details><summary>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+<span id="diagnostics">Playback diagnostics</span>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+</summary>
 <label class="share" for="share">Send diagnostics to this PC
 <input id="share" class="switch" type="checkbox" role="switch" autocomplete="off" aria-describedby="shareNote"></label>
 <small id="shareNote">Reports go directly to your computer over your local network without encryption. They include audio settings, playback timing, buffering, connection statistics and whether this page was hidden. They contain no audio or device IDs. Your computer keeps recent reports after you switch this off.</small>
 <small id="shareStatus" role="status">Off · Diagnostics stay on this device</small>
-<div id="report">Select Play to measure streaming.</div>
+<div id="report">Start a stream to measure playback.</div>
 <small>RTT measures the network round trip. Video sync estimates delay to Web Audio using half the RTT. Your speaker adds further delay.</small>
 <small><a style="color:inherit" href="opus-LICENSE.txt?v=1" target="_blank" rel="noreferrer">Opus decoder licence</a></small></details>
-<details id="advanced"><summary>Advanced playback</summary>
+<details id="advanced"><summary>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg>
+Advanced playback
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+</summary>
+<div class="streamFormat">Stream format <span>48 kHz · Stereo</span></div>
 <small>Presets set these controls for you. Adjust them here to customise playback.</small>
 <label class="share" for="syncDevices">Sync devices
 <input id="syncDevices" class="switch" type="checkbox" role="switch" autocomplete="off" aria-describedby="syncNote"></label>
@@ -166,18 +203,62 @@
 </details>
 </dialog>
 </main>
+<!-- Lucide icons · Activity, SlidersHorizontal, Monitor, Check, ChevronDown and ChevronRight
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+Monitor, Check, ChevronDown and ChevronRight (Feather) · The MIT License (MIT)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
 <script>
 'use strict';
 /* playout.js */
+// Keep the page and its dedicated worker on exactly the same wire format.
+function adaptiveCodecs() {
 /* lossless.js */
 /* music.js */
 /* ima.js */
+/* packets.js */
+return {loadMusicModule, MusicDecoder, decodePacket, acknowledge};
+}
+/* worker.js */
 /* adaptive.js */
 /* webrtc.js */
 /* lockscreen.js */
 /* now.js */
 /* remote.js */
-/* theme.js */
 /* player.js */
 /* pairing.js */
 </script>

@@ -12,6 +12,9 @@ pub const WS_PROTOCOL: &str = "anyspeaker-v3";
 // A paired browser owns one idle control socket and at most one audio
 // connection. Bound the number of simultaneous encoders and flow queues.
 pub const MAX_DEVICES: usize = 8;
+// Covers a WebRTC negotiation and its Adaptive fallback. A lost replacement
+// must never leave the last listener's audio on the temporary sink indefinitely.
+pub const SWITCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 pub const DISCONNECTED: u16 = 4002;
 pub const DISCONNECT_REASON: &str = "Disconnected on PC";
 pub const LOST_PAIR: &str = "Error: Pairing expired.";

@@ -232,7 +232,7 @@ async fn watch_player(publish: watch::Sender<View>, mut seeks: mpsc::Receiver<(S
             }
             _ = tick.tick() => {}
         }
-        let current = player.now_playing();
+        let current = player.now_playing(previous.as_ref());
         if publish.is_closed() {
             return;
         }

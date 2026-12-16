@@ -1,8 +1,9 @@
 // Playout uses signed 16-bit units. Float32 holds every 24-bit sample exactly
 // in those units, including the low byte, until the final Web Audio render.
-function decodePCM24(bytes){
+function decodePCM24(bytes,reuse){
   if(!bytes.length || bytes.length%6 || bytes.length>48000*6)throw Error('Invalid PCM24');
-  const out=new Float32Array(bytes.length/3);
+  const n=bytes.length/3;
+  const out=reuse?.length===n ? reuse : new Float32Array(n);
   for(let i=0,j=0;i<bytes.length;i+=3){
     const signed=(bytes[i]<<8)|(bytes[i+1]<<16)|(bytes[i+2]<<24);
     out[j++]=signed/65536;
@@ -30,15 +31,19 @@ class FlacDecoder {
 
   bits(n){
     if(this.pos+n>this.end)throw Error('Truncated FLAC frame');
-    let value=0;
-    while(n>0){
-      const left=8-(this.pos&7),take=Math.min(n,left);
-      const next=this.data[this.pos>>3]>>(left-take);
-      value=(value<<take)|(next&((1<<take)-1));
-      this.pos+=take;
-      n-=take;
+    if(!n)return 0;
+    // A 24-bit window covers any 17-bit stereo sample even at bit offset
+    // seven. The two CRC bytes provide lookahead at the end of the frame.
+    // Only wider Rice values need a separate read for the high bits.
+    let high=0;
+    if(n>17){
+      high=this.bits(n-16)<<16;
+      n=16;
     }
-    return value;
+    const i=this.pos>>3,offset=this.pos&7;
+    const word=(this.data[i]<<24)|(this.data[i+1]<<16)|(this.data[i+2]<<8);
+    this.pos+=n;
+    return high|((word<<offset)>>>(32-n));
   }
 
   signed(n){

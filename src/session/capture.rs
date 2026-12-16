@@ -1,22 +1,22 @@
 //! The audio worker takes the route when the listener is ready to receive.
-use crate::{media, network, protocol, route, rtc, Result};
+use crate::{media, media::engine::CHECK_INTERVAL, network, protocol, route, rtc, Result};
 use std::{
     sync::{atomic::Ordering, Arc},
     time::{Duration, Instant},
 };
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 pub(super) enum Frame {
-    Levels([u8; 40]),
     Audio(Arc<media::engine::Output>, u32, u32),
     Offer(String),
     Bitrate(u32),
-    WebRtcStarted,
+    CaptureStarted,
 }
 
 pub(super) struct Capture {
     pub(super) engine: Arc<media::engine::Engine>,
+    pub(super) levels: watch::Sender<[u8; 40]>,
     pub(super) low_power: Arc<std::sync::atomic::AtomicBool>,
     pub(super) stages: Arc<network::Stages>,
     pub(super) local: std::net::SocketAddrV4,
@@ -33,14 +33,34 @@ pub(super) fn stream(
     mode: &str,
     capture: Capture,
     mut rx: mpsc::Receiver<String>,
-    tx: &glib::SyncSender<Frame>,
+    mut handoff: watch::Receiver<Option<Instant>>,
+    tx: &mpsc::Sender<Frame>,
     warnings: &mut Vec<String>,
 ) -> Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
         .map_err(|e| e.to_string())?
-        .block_on(dispatch(mode, &capture, &mut rx, tx, warnings))
+        .block_on(async {
+            let peer = if let Some(monitor) = &capture.rtp {
+                let Some(peer) = negotiate(&capture, monitor, &mut rx, tx).await? else {
+                    return Ok(());
+                };
+                Some(peer)
+            } else {
+                None
+            };
+            let route = route::Route::new(warnings)?;
+            let result = dispatch(mode, &capture, &mut rx, tx, &route, peer).await;
+            // Stop the encoder and the old transport immediately. Only the
+            // existing output route survives until the next capture starts.
+            let deadline = *handoff.borrow();
+            if let Some(until) = deadline {
+                let _ =
+                    tokio::time::timeout_at(until.into(), handoff.wait_for(Option::is_none)).await;
+            }
+            result
+        })
 }
 
 // An SDP answer alone doesn't mean the browser can receive UDP. Wait for
@@ -49,14 +69,16 @@ async fn negotiate(
     capture: &Capture,
     monitor: &network::RtpMonitor,
     commands: &mut mpsc::Receiver<String>,
-    tx: &glib::SyncSender<Frame>,
+    tx: &mpsc::Sender<Frame>,
 ) -> Result<Option<rtc::Peer>> {
     let remote = capture.remote.ok_or("Missing WebRTC peer address")?;
     let (mut peer, offer) = rtc::Peer::new(capture.local.into(), remote, capture.priority).await?;
     monitor
         .high_priority
         .store(peer.prioritised(), Ordering::Relaxed);
-    tx.send(Frame::Offer(offer)).map_err(|_| "Disconnected")?;
+    tx.send(Frame::Offer(offer))
+        .await
+        .map_err(|_| "Disconnected")?;
     let timeout = tokio::time::sleep(Duration::from_secs(10));
     tokio::pin!(timeout);
     while !peer.is_connected() {
@@ -81,18 +103,10 @@ async fn dispatch(
     mode: &str,
     capture: &Capture,
     commands: &mut mpsc::Receiver<String>,
-    tx: &glib::SyncSender<Frame>,
-    warnings: &mut Vec<String>,
+    tx: &mpsc::Sender<Frame>,
+    route: &route::Route<'_>,
+    mut peer: Option<rtc::Peer>,
 ) -> Result<()> {
-    let mut peer = if let Some(monitor) = &capture.rtp {
-        let Some(p) = negotiate(capture, monitor, commands, tx).await? else {
-            return Ok(());
-        };
-        Some(p)
-    } else {
-        None
-    };
-    let route = route::Route::new(warnings)?;
     let mut format = media::engine::Format {
         native: capture.native,
         eq: capture.eq,
@@ -106,13 +120,17 @@ async fn dispatch(
         &format,
         capture.volume.get(),
     )?;
-    if peer.is_some() {
-        tx.send(Frame::WebRtcStarted).map_err(|_| "Disconnected")?;
-    }
+    tx.send(Frame::CaptureStarted)
+        .await
+        .map_err(|_| "Disconnected")?;
     let mut last_packet = Instant::now();
     let mut last_sync: Option<Instant> = None;
-    let mut check = tokio::time::interval(Duration::from_millis(40));
-    check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // Check the bus after dispatching audio, while the worker is already awake.
+    // Two missed checks wake it independently so a stalled source still reports
+    // pipeline errors and the five-second no-audio timeout.
+    let mut next_check = last_packet;
+    let watchdog = tokio::time::sleep(CHECK_INTERVAL * 2);
+    tokio::pin!(watchdog);
     loop {
         feed.update(&capture.engine, &format, capture.volume.get())?;
         tokio::select! {
@@ -135,14 +153,14 @@ async fn dispatch(
                     last_packet = Instant::now();
                     if mode == "rtc256" {
                         let rate = protocol::opus_bitrate(&format.mode).unwrap();
-                        tx.send(Frame::Bitrate(rate)).map_err(|_| "Disconnected")?;
+                        tx.send(Frame::Bitrate(rate)).await.map_err(|_| "Disconnected")?;
                     }
                 }
                 Some(msg) => {
                     if let Some(rate) = protocol::bitrate(mode, &msg) {
                         format.mode = if rate == 128000 { "rtc" } else { "rtc256" }.into();
                         feed.update(&capture.engine, &format, capture.volume.get())?;
-                        tx.send(Frame::Bitrate(rate)).map_err(|_| "Disconnected")?;
+                        tx.send(Frame::Bitrate(rate)).await.map_err(|_| "Disconnected")?;
                     }
                 }
             },
@@ -157,18 +175,27 @@ async fn dispatch(
                     if !stale {
                         peer.write(packet.opus(), packet.ready, monitor)?;
                     }
-                } else if tx.send(Frame::Audio(packet, skipped, missing)).is_err() {
+                } else if tx.send(Frame::Audio(packet, skipped, missing)).await.is_err() {
                     return Ok(());
                 }
             },
-            _ = check.tick() => {
-                if let Some(levels) = feed.spectrum(capture.low_power.load(Ordering::Relaxed))? {
-                    let _ = tx.try_send(Frame::Levels(levels));
-                }
-                if last_packet.elapsed() > Duration::from_secs(5) {
-                    return Err("No audio packets. Try the alternate capture setting.".into());
-                }
-            }
+            _ = &mut watchdog => {}
+        }
+        let now = Instant::now();
+        if now < next_check {
+            continue;
+        }
+        next_check = now + CHECK_INTERVAL;
+        watchdog
+            .as_mut()
+            .reset((next_check + CHECK_INTERVAL).into());
+        if let Some(levels) = feed.spectrum(capture.low_power.load(Ordering::Relaxed))? {
+            // The UI samples the latest values on its own clock. Graphics never
+            // occupy an audio queue slot or wake GTK for a separate callback.
+            let _ = capture.levels.send(levels);
+        }
+        if now.duration_since(last_packet) > Duration::from_secs(5) {
+            return Err("No audio packets. Try the alternate capture setting.".into());
         }
     }
 }

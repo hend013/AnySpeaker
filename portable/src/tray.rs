@@ -93,9 +93,9 @@ mod tests {
     use super::*;
 
     fn assert_restore(ctx: &egui::Context) {
-        let out = ctx.run(Default::default(), |_| {});
+        let out = ctx.run_logic(&Default::default(), |_| {});
         assert!(matches!(
-            out.viewport_output[&ViewportId::ROOT].commands.as_slice(),
+            out.viewport_commands[&ViewportId::ROOT].as_slice(),
             [
                 ViewportCommand::Minimized(false),
                 ViewportCommand::Visible(true),

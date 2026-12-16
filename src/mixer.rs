@@ -1,6 +1,5 @@
-//! Streaming pages can adjust the PC master. Personal levels stay independent.
-//! The monitor already includes system gain. Only personal gain enters the encoder.
-use crate::{protocol, route::Master};
+//! Each pairing controls only its own gain. The shared capture output stays at unity.
+use crate::protocol;
 use std::sync::{
     atomic::{AtomicU8, Ordering},
     Arc,
@@ -34,20 +33,18 @@ pub struct Channel {
     pub name: String,
     pub personal: Level,
     pub reconnect: Option<String>,
-    master: Master,
     ack: Option<u32>,
-    sent: Option<(u32, u8, u8)>,
+    sent: Option<(u32, u8)>,
 }
 
 impl Channel {
-    pub fn new(number: u64, master: &Master) -> Self {
+    pub fn new(number: u64) -> Self {
         Self {
             number,
             default_number: number,
             name: String::new(),
             personal: Level::default(),
             reconnect: None,
-            master: master.clone(),
             ack: None,
             sent: None,
         }
@@ -75,9 +72,7 @@ impl Channel {
         self.personal.clone()
     }
 
-    // Both sliders use one request sequence per pairing. Only the session
-    // knows whether this particular page is currently streaming.
-    pub fn receive(&mut self, message: &str, streaming: bool) -> Option<String> {
+    pub fn receive(&mut self, message: &str) -> Option<String> {
         if message == "reconnect" {
             let ticket = self.reconnect.get_or_insert_with(protocol::pair_token);
             return Some(format!("reconnect:{ticket}"));
@@ -102,9 +97,8 @@ impl Channel {
             let percent = protocol::percent(value)?;
             match control {
                 "level" => self.personal.set(percent),
-                "master" if streaming => self.master.set_streaming(percent),
-                // A final drag event can race Stop. Acknowledge its ID with
-                // the unchanged PC value so the next Play stays in sync.
+                // Acknowledge old players without changing an output or
+                // blocking their next personal level update.
                 "master" => {}
                 _ => return None,
             }
@@ -116,12 +110,12 @@ impl Channel {
     pub fn sync(&mut self) -> Option<String> {
         let ack = self.ack?;
         let level = self.personal.get();
-        let master = self.master.get();
-        let snapshot = (ack, level, master);
+        let snapshot = (ack, level);
         if self.sent.replace(snapshot) == Some(snapshot) {
             return None;
         }
-        Some(format!("mix:{ack}:{level}:{master}"))
+        // Keep the last field for compatibility with v3 players.
+        Some(format!("mix:{ack}:{level}:100"))
     }
 }
 
@@ -206,22 +200,21 @@ mod tests {
 
     #[test]
     fn recovery_is_single_use_and_does_not_restore_acknowledgements() {
-        let master = Master::default();
-        let mut old = Channel::new(1, &master);
-        old.receive("name:Desk", false);
-        old.receive("mixer", false);
-        old.receive("level:8:25", true);
-        let response = old.receive("reconnect", true).unwrap();
+        let mut old = Channel::new(1);
+        old.receive("name:Desk");
+        old.receive("mixer");
+        old.receive("level:8:25");
+        let response = old.receive("reconnect").unwrap();
         let ticket = response.strip_prefix("reconnect:").unwrap();
-        let mut new = Channel::new(2, &master);
+        let mut new = Channel::new(2);
         let mut saved = Recovery::default();
         saved.remember(&old);
         assert!(!saved.redeem("unknown", &mut new));
         assert!(saved.redeem(ticket, &mut new));
         assert_eq!(new.number, 2);
         assert_eq!(new.label(), "Desk");
-        assert_eq!(new.receive("name:", false).unwrap(), "named:Device 1");
-        assert_eq!(new.receive("mixer", false).unwrap(), "mix:0:25:100");
+        assert_eq!(new.receive("name:").unwrap(), "named:Device 1");
+        assert_eq!(new.receive("mixer").unwrap(), "mix:0:25:100");
         assert!(new.reconnect.is_none());
         assert!(!saved.redeem(ticket, &mut new));
         saved.remember(&old);
@@ -230,14 +223,13 @@ mod tests {
     }
 
     #[test]
-    fn paired_levels_are_independent_and_follow_the_pc_master() {
-        let master = Master::default();
-        let mut a = Channel::new(1, &master);
-        let mut b = Channel::new(2, &master);
+    fn paired_levels_are_independent() {
+        let mut a = Channel::new(1);
+        let mut b = Channel::new(2);
         assert_eq!(a.start(100).get(), 100);
         for ch in [&mut a, &mut b] {
-            assert_eq!(ch.receive("master:1:22", true), None);
-            assert_eq!(ch.receive("mixer", false).as_deref(), Some("mix:0:100:100"));
+            assert_eq!(ch.receive("master:1:22"), None);
+            assert_eq!(ch.receive("mixer").as_deref(), Some("mix:0:100:100"));
             for bad in [
                 "level:0:0",
                 "level:1:101",
@@ -251,25 +243,14 @@ mod tests {
                 "master:1:0:1",
                 "level:1:2:0",
             ] {
-                assert_eq!(ch.receive(bad, true), None);
+                assert_eq!(ch.receive(bad), None);
             }
         }
-        assert_eq!(
-            a.receive("level:1:55", false).as_deref(),
-            Some("mix:1:55:100")
-        );
-        assert_eq!(a.receive("level:1:0", true), None);
+        assert_eq!(a.receive("level:1:55").as_deref(), Some("mix:1:55:100"));
+        assert_eq!(a.receive("level:1:0"), None);
         assert_eq!(b.sync(), None);
-        master.set(33);
-        assert_eq!(a.sync().as_deref(), Some("mix:1:55:33"));
-        assert_eq!(b.sync().as_deref(), Some("mix:0:100:33"));
         assert_eq!(a.start(100).get(), 55);
         assert_eq!(b.start(35).get(), 100);
-        master.set(0);
-        assert_eq!(a.sync().as_deref(), Some("mix:1:55:0"));
-        assert_eq!(a.personal.get(), 55);
-        master.set(100);
-        assert_eq!(a.personal.get(), 55);
         a.personal.set(23);
         assert_eq!(a.sync().as_deref(), Some("mix:1:23:100"));
         assert_eq!(a.sync(), None);
@@ -277,53 +258,47 @@ mod tests {
     }
 
     #[test]
-    fn only_a_streaming_page_can_change_the_shared_master() {
-        let master = Master::default();
-        let mut a = Channel::new(1, &master);
-        let mut b = Channel::new(2, &master);
-        a.receive("mixer", false);
-        b.receive("mixer", false);
-        a.receive("level:1:40", true);
-        assert_eq!(a.receive("master:1:11", true), None);
-        assert_eq!(master.get(), 100);
-        assert_eq!(a.receive("master:2:0", true).unwrap(), "mix:2:40:0");
-        assert_eq!(b.sync().unwrap(), "mix:0:100:0");
-        assert_eq!(b.receive("master:1:60", false).unwrap(), "mix:1:100:0");
-        assert_eq!(b.receive("master:1:60", true), None);
-        assert_eq!(master.get(), 0);
-        assert_eq!(b.receive("master:2:60", true).unwrap(), "mix:2:100:60");
-        assert_eq!(a.sync().unwrap(), "mix:2:40:60");
-        assert_eq!(a.receive("level:2:75", true), None);
+    fn legacy_master_requests_only_advance_the_senders_acknowledgement() {
+        let mut a = Channel::new(1);
+        let mut b = Channel::new(2);
+        a.receive("mixer");
+        b.receive("mixer");
+        a.receive("level:1:40");
+        assert_eq!(a.receive("master:1:11"), None);
+        assert_eq!(a.receive("master:2:0").unwrap(), "mix:2:40:100");
+        assert_eq!(b.sync(), None);
+        assert_eq!(b.receive("master:1:60").unwrap(), "mix:1:100:100");
+        assert_eq!(b.receive("master:1:60"), None);
+        assert_eq!(a.sync(), None);
+        assert_eq!(a.receive("level:2:75"), None);
         assert_eq!(a.personal.get(), 40);
+        assert_eq!(a.receive("level:3:75").unwrap(), "mix:3:75:100");
     }
 
     #[test]
     fn desktop_adjustment_wins_before_first_play() {
-        let mut channel = Channel::new(3, &Master::default());
+        let mut channel = Channel::new(3);
         channel.personal.set(0);
         assert_eq!(channel.start(100).get(), 0);
-        assert_eq!(
-            channel.receive("mixer", false).as_deref(),
-            Some("mix:0:0:100")
-        );
+        assert_eq!(channel.receive("mixer").as_deref(), Some("mix:0:0:100"));
     }
 
     #[test]
     fn names_can_be_edited_and_cleared() {
-        let mut channel = Channel::new(8, &Master::default());
-        assert_eq!(channel.receive("name:", false).unwrap(), "named:Device 8");
+        let mut channel = Channel::new(8);
+        assert_eq!(channel.receive("name:").unwrap(), "named:Device 8");
         assert!(channel.name.is_empty());
         assert_eq!(channel.label(), "Device 8");
         assert_eq!(
             channel
-                .receive("name:  Sean’s\t  iPad\n\u{202e}", false)
+                .receive("name:  Sean’s\t  iPad\n\u{202e}")
                 .as_deref(),
             Some("named:Sean’s iPad")
         );
         assert_eq!(channel.label(), "Sean’s iPad");
-        channel.receive(&format!("name:{}", "音".repeat(80)), false);
+        channel.receive(&format!("name:{}", "音".repeat(80)));
         assert_eq!(channel.name.chars().count(), 32);
-        assert_eq!(channel.receive("name:", false).unwrap(), "named:Device 8");
+        assert_eq!(channel.receive("name:").unwrap(), "named:Device 8");
         assert_eq!(channel.label(), "Device 8");
     }
 }

@@ -20,15 +20,16 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
       - name: Validate player, firewall helper and source package
         run: |
           node tests/player.cjs
+          node tests/worker.cjs
           node tests/playout.cjs
           node --expose-gc tests/soak.cjs
           bash tests/firewall.sh

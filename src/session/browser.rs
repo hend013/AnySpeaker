@@ -18,15 +18,13 @@ fn simultaneous_webrtc() {
     );
     gtk::init().unwrap();
     gst::init().unwrap();
-    check_blocked_autoplay();
-    let tone = gst::parse_launch(
+    check_idle_pairing();
+    let tone = gst::parse::launch(
         "audiotestsrc is-live=true freq=440 volume=0.1 ! audioconvert ! pulsesink",
     )
     .unwrap();
     tone.set_state(gst::State::Playing).unwrap();
     let state = State::default();
-    let master = state.borrow().master.clone();
-    let _watch = master.watch();
     let mut probe = Probe::new();
     let (origin, server) = serve_probe(&state, &probe);
     let count = crate::protocol::MAX_DEVICES;
@@ -37,7 +35,7 @@ fn simultaneous_webrtc() {
     glib::MainContext::default().block_on(async {
         let start = Instant::now();
         let mut peak = 0;
-        let mut round_trip = 0;
+        let mut checked_volume = false;
         while !probe.received() {
             let _ = poll(&state);
             let devices = state.borrow().devices();
@@ -47,28 +45,17 @@ fn simultaneous_webrtc() {
                 } else if device.label == "Disconnect test" {
                     assert!(device.playing);
                     stop(&state, StopReason::RemoveDevice(device.number));
-                } else if device.label == "Studio phone" {
-                    // Wait for the actual isolated sound server to apply the
-                    // browser write, then emulate the PC's volume keys.
-                    match (round_trip, master.get()) {
-                        (0, 95) if system_volume_is(95) => {
-                            assert_eq!(device.level.get(), 100);
-                            device.level.set(82);
-                            crate::run("pactl", &["set-sink-volume", "@DEFAULT_SINK@", "70%"])
-                                .unwrap();
-                            round_trip = 1;
-                        }
-                        (1, 75) if system_volume_is(75) => {
-                            assert_eq!(device.level.get(), 82);
-                            master.set(95);
-                            round_trip = 2;
-                        }
-                        _ => {}
-                    }
-                } else {
-                    assert_eq!(device.level.get(), 100);
+                } else if device.label == "Studio phone" && !checked_volume {
+                    assert!(system_volume_is(100));
+                    // Switch scheme and accent while every receiver is playing.
+                    state.borrow_mut().desktop_theme = player::Theme {
+                        dark: true,
+                        accent: [145, 65, 172],
+                    };
+                    checked_volume = true;
                 }
             }
+            assert!(state.borrow().live().all(|a| a.volume.get() == 100));
             peak = peak.max(state.borrow().live().filter(|a| a.rtp.is_some()).count());
             assert!(
                 start.elapsed() < Duration::from_secs(27),
@@ -78,7 +65,7 @@ fn simultaneous_webrtc() {
             );
             glib::timeout_future(Duration::from_millis(10)).await;
         }
-        assert_eq!(round_trip, 2);
+        assert!(checked_volume);
         assert!(!state.borrow().sharing.enabled());
         assert_eq!(calls.try_recv().unwrap(), "SetPosition:45000");
         assert_eq!(calls.try_recv().unwrap(), "Next");
@@ -116,7 +103,7 @@ fn system_volume_is(percent: u8) -> bool {
         == 2
 }
 
-fn check_blocked_autoplay() {
+fn check_idle_pairing() {
     let state = State::default();
     let mut probe = Probe::new();
     let (origin, server) = serve_probe(&state, &probe);
@@ -127,11 +114,11 @@ fn check_blocked_autoplay() {
             let _ = poll(&state);
             assert!(
                 state.borrow().active.is_empty(),
-                "A blocked browser started capture"
+                "Pairing started capture before Start Stream"
             );
             assert!(
                 start.elapsed() < Duration::from_secs(5),
-                "Blocked autoplay did not settle on Play. Paired/playing {:?}",
+                "Browser did not offer Start Stream. Paired/playing {:?}",
                 state.borrow().counts()
             );
             glib::timeout_future(Duration::from_millis(10)).await;

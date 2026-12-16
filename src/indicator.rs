@@ -79,10 +79,9 @@ impl Indicator {
         let icon = desktop_id();
         // Plasma and launcher clicks can supply a single-use token before Activate.
         let token = Mutex::new(None);
-        let object = bus.register_object(
-            PATH,
-            &info,
-            move |_, _, _, _, method, args, invocation| {
+        let object = bus
+            .register_object(PATH, &info)
+            .method_call(move |_, _, _, _, method, args, invocation| {
                 match method {
                     "ProvideXdgActivationToken" => *token.lock().unwrap() = Some(args.child_get(0)),
                     "Activate" => {
@@ -92,8 +91,8 @@ impl Indicator {
                     _ => unreachable!(),
                 }
                 invocation.return_value(None);
-            },
-            move |_, _, _, _, property| match property {
+            })
+            .property(move |_, _, _, _, property| match property {
                 "Category" => "ApplicationStatus".to_variant(),
                 "Id" => APP_ID.to_variant(),
                 "Title" => TITLE.to_variant(),
@@ -111,9 +110,8 @@ impl Indicator {
                 "ItemIsMenu" => false.to_variant(),
                 "Menu" => ObjectPath::try_from("/NO_DBUSMENU").unwrap().to_variant(),
                 _ => unreachable!(),
-            },
-            |_, _, _, _, _, _| false,
-        )?;
+            })
+            .build()?;
         let owner = gio::bus_own_name_on_connection(
             &bus,
             NAME,

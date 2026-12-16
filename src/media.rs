@@ -37,8 +37,8 @@ pub struct Packet {
     pub age_ms: Option<u32>,
 }
 
-// The sink monitor already includes PC volume and mute. Apply only the
-// listener's level here. Even a full-scale 24-bit sample × 100 fits in i32.
+// The temporary output stays at unity. Only the listener’s level is applied
+// here. Even a full-scale 24-bit sample × 100 fits in i32.
 fn scale_pcm(data: &mut [u8], pcm24: bool, percent: u8) {
     if percent == 0 {
         data.fill(0);
@@ -129,7 +129,7 @@ impl Pipeline {
         // Apply stream volume after sample conversion (including dithering)
         // and before the spectrum and encoder. Unity is a transparent bypass.
         let desc = format!("{source} ! {convert},layout=interleaved,rate=48000,channels=2{layout} ! spectrum name=analyser bands=513 interval=50000000 threshold=-80 ! {end}");
-        let pipeline = gst::parse_launch(&desc)
+        let pipeline = gst::parse::launch(&desc)
             .map_err(|e| e.to_string())?
             .downcast::<gst::Pipeline>()
             .map_err(|_| "Expected audio pipeline")?;
@@ -137,6 +137,7 @@ impl Pipeline {
             .by_name("out")
             .and_then(|element| element.downcast::<gst_app::AppSink>().ok())
             .ok_or("Expected an audio sink")?;
+        endpoint.set_enable_last_sample(false);
         let bus = pipeline.bus().ok_or("No audio bus")?;
         // Apply changes at buffer boundaries, including the first buffer of
         // a rebuilt WebRTC peer. No control message can delay negotiation.

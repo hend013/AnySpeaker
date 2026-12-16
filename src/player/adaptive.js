@@ -1,71 +1,35 @@
-// Adaptive packets use a 20-byte header plus capture age in Video sync.
-const headerSize = 20;
-
-function acknowledge(now) {
-  if (ws?.readyState !== 1 || player.lastSeq === null || player.lastSeq === player.acked) return;
-  // A whole burst may arrive in one callback turn. Send cumulative receipts
-  // under pressure even if iOS throttles the timer that flushes the final ACK.
-  const pressure =
-      player.video && player.inFlight >= 140 && ((player.lastSeq - player.acked) >>> 0) >= 3;
-  if (!pressure && player.ackAt !== undefined && now - player.ackAt < (player.video ? 40 : 80))
-    return;
-  ws.send('ack:' + player.lastSeq);
-  player.ackAt = now;
-  player.acked = player.lastSeq;
-}
-const flacDecoder = new FlacDecoder();
-
-function decodeAudioPacket(data) {
-  const offset = player.video ? 24 : headerSize;
-  const size = data.byteLength - offset;
-  if (size > 0) {
-    if (codec.value === 'music') {
-      const h = new DataView(data);
-      if (h.getUint32(16, true) ||
-          (player.lastSeq !== null && h.getUint32(8, true) !== ((player.lastSeq + 1) >>> 0)))
-        player.music.reset();
-      return player.music.decode(new Uint8Array(data, offset));
-    }
-    if (codec.value === 'ima' && size === (player.video ? 512 : 1024))
-      return decodeIMA(data, offset);
-    if (codec.value === 'pcm' && size % 4 === 0 && size <= 48000 * 4)
-      return new Int16Array(data, offset);
-    if (codec.value === 'pcm24') return decodePCM24(new Uint8Array(data, offset));
-    if (codec.value === 'flac') return flacDecoder.decode(new Uint8Array(data, offset));
-  }
-  throw Error('Invalid audio packet')
-}
+// Adaptive playback on the page. The original receiver remains available
+// to browsers that can't create a worker or transfer the Opus module.
+const pageCodecs = adaptiveCodecs();
 
 function pcm(data) {
   if (!player) return;
+  // Keep the scheduler on the page's clock, including time spent waiting
+  // for the main thread to deliver decoded blocks after a UI stall.
   const t = performance.now();
-  let input;
+  let packet;
   try {
-    input = decodeAudioPacket(data)
+    packet = ws.worker ? data : pageCodecs.decodePacket(data, codec.value, player);
   } catch {
-    return stop('Invalid audio data. Rescan the QR code.')
+    return stop('Invalid audio data. Rescan the QR code.');
   }
-  const header = new DataView(data);
-  const seq = header.getUint32(8, true);
   if (player.lastSeq === null) setAction('Stop Stream');
-  player.receive(seq, header.getUint32(12, true), header.getUint32(16, true));
-  acknowledge(t);
-  player.push(
-      input, header.getUint32(0, true), header.getUint32(4, true), t,
-      player.video ? header.getUint32(20, true) : null);
-  for (let i = 0; i < input.length; i++) {
-    if (Math.abs(input[i]) > 12) {
-      lastSound = t;
-      break
-    }
+  player.receive(packet.seq, packet.flightMs, packet.skipped);
+  if (!ws.worker) {
+    pageCodecs.acknowledge(ws, player, t);
+  } else if (Number.isFinite(packet.decodedAt) && Number.isFinite(performance.timeOrigin)) {
+    const handoff = performance.timeOrigin + t - packet.decodedAt;
+    player.maxHandoff = Math.max(player.maxHandoff ?? 0, handoff);
   }
+  player.push(packet.samples, packet.pcMs, packet.dispatchMs, t, packet.ageMs);
+  if (packet.sound) lastSound = t;
   if (t - update > 150) {
     update = t;
-    const msg = ctx.state !== 'running'  ? 'Starting audio…' :
-        player.pending                   ? 'Buffering…' :
-        mediaPaused || !gainPercent || !masterPercent || (lastSound && t - lastSound < 900) ? streamStatus() :
-        'Connected · ' + computerName + ' is sending silence';
-    if (info.textContent !== msg) info.textContent = msg
+    const silent = !lastSound || t - lastSound >= 900;
+    showStreamStatus(ctx.state !== 'running' ? 'Starting audio…' :
+        player.pending ? 'Buffering…' :
+        silent && !mediaPaused ?
+            'Connected · ' + computerName + ' is sending silence' : null);
   }
 }
 
@@ -101,6 +65,8 @@ function gapHint(e) {
 
 function diagnostics(p) {
   return [
+    ws?.worker ? 'Web Worker' + (p.maxHandoff == null ? '' :
+        ' · Longest wait for page ' + Math.round(p.maxHandoff) + ' ms') : 'Main thread',
     'Target ' + ms(p.target) + ' · Queued ' + ms(p.queued),
     ...(p.sync ? [
       p.anchor ? 'Clock sample RTT ' + Math.round(p.anchor.rtt) + ' ms · Adjustment ' + p.trimMs +

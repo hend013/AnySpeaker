@@ -14,17 +14,17 @@ use crate::{
     flow,
     mixer::{Channel, Level},
     network,
-    palette::{self, Rgb},
+    player::{Theme, ThemeSubscription},
     protocol, Result,
 };
 use capture::{Capture, Frame};
 pub(super) use diagnostics::directory as diagnostics_directory;
-use glib::ObjectType;
+use glib::prelude::ObjectType;
 use soup::{WebsocketConnection as Socket, WebsocketState};
 use std::{
     cell::RefCell,
     net::{IpAddr, Ipv4Addr},
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -42,7 +42,7 @@ struct Pair {
     last: Instant,
     stopped: bool,
     udp_timeout: Option<Instant>,
-    sent_accent: Option<Rgb>,
+    theme: ThemeSubscription,
     channel: Channel,
     now: crate::now::Subscription,
 }
@@ -56,6 +56,29 @@ impl Pair {
                 && a.ws.state() == WebsocketState::Open
         })
     }
+
+    fn hold_for_switch(&self, active: &mut [Active]) {
+        if self.stopped {
+            return;
+        }
+        let holding = active
+            .iter()
+            .any(|a| a.number == self.channel.number && a.handoff.borrow().is_some());
+        let Some(a) = active.iter_mut().find(|a| {
+            a.number == self.channel.number
+                && a.sender.is_some()
+                && a.ws.state() == WebsocketState::Open
+        }) else {
+            return;
+        };
+        // A second tap can arrive just before CaptureStarted. This stream
+        // must not release an earlier hold or extend its deadline.
+        a.superseded = true;
+        if a.started && !holding {
+            a.handoff
+                .send_replace(Some(Instant::now() + protocol::SWITCH_TIMEOUT));
+        }
+    }
 }
 
 struct Active {
@@ -66,8 +89,7 @@ struct Active {
     number: u64,
     remote: Option<IpAddr>,
     volume: Level,
-    levels: [u8; 40],
-    new_levels: bool,
+    levels: tokio::sync::watch::Receiver<[u8; 40]>,
     network: network::Monitor,
     stages: Arc<network::Stages>,
     rtp: Option<Arc<network::RtpMonitor>>,
@@ -80,21 +102,33 @@ struct Active {
     applied_rate: Option<u32>,
     native: bool,
     sharing: Option<Instant>,
-    frames: Option<glib::SourceId>,
+    frames: Option<glib::JoinHandle<()>>,
     ws: Socket,
     sender: Option<tokio::sync::mpsc::Sender<String>>,
+    handoff: tokio::sync::watch::Sender<Option<Instant>>,
+    superseded: bool,
     worker: thread::JoinHandle<(Result<()>, Vec<String>)>,
     flow: flow::Flow,
     last: Instant,
 }
 
 impl Active {
+    // This worker is only keeping its route alive. It has no audio socket
+    // or encoder competing with the replacement for a listener slot.
+    fn holding_route(&self) -> bool {
+        self.sender.is_none() && self.handoff.borrow().is_some()
+    }
+
     // At most one current visualiser update per poll. A delayed main loop
     // can drain multiple frames without replaying stale graphics.
     fn visualiser(&mut self) -> Option<String> {
-        if !std::mem::take(&mut self.new_levels) {
-            return None;
-        }
+        let levels = {
+            let latest = self.levels.borrow_and_update();
+            if !latest.has_changed() {
+                return None;
+            }
+            *latest
+        };
         if self.flow.under_pressure() || self.network.busy() {
             self.network.skip_visualiser();
             return None;
@@ -102,7 +136,7 @@ impl Active {
         let mut line = String::with_capacity(44);
         line.push_str("viz:");
         line.extend(
-            self.levels
+            levels
                 .iter()
                 .map(|v| char::from(33 + ((*v as u16 * 9 / 10) as u8))),
         );
@@ -110,10 +144,9 @@ impl Active {
     }
 
     fn detach_frames(&mut self) {
-        if let Some(id) = self.frames.take() {
-            if let Some(src) = glib::MainContext::default().find_source_by_id(&id) {
-                src.destroy();
-            }
+        // Drop the receiver so a worker waiting for queue space can finish.
+        if let Some(task) = self.frames.take() {
+            task.abort();
         }
     }
 }
@@ -127,16 +160,14 @@ pub(super) struct Session {
     recovery: crate::mixer::Recovery,
     active: Vec<Active>,
     pairs: Vec<Pair>,
-    pub(super) master: crate::route::Master,
     pub(super) sharing: crate::now::Sharing,
     last_number: u64,
     // Only roster, name and playback changes require rebuilding row text.
-    // The mixer reads shared volume levels independently.
     pub(super) device_revision: u64,
     quitting: bool,
     pub(super) after_quit: Option<crate::settings::Finish>,
     pub(super) page_opened: bool,
-    pub(super) desktop_accent: Option<Rgb>,
+    pub(super) desktop_theme: Theme,
     pub(super) stopped_by_pc: bool,
     pub(super) warning: Option<String>,
 }
@@ -149,7 +180,6 @@ pub(super) struct Device {
     pub label: String,
     pub named: bool,
     pub playing: bool,
-    pub level: Level,
 }
 
 impl Session {
@@ -165,7 +195,7 @@ impl Session {
 
     fn new_channel(&mut self) -> Channel {
         self.last_number += 1;
-        Channel::new(self.last_number, &self.master)
+        Channel::new(self.last_number)
     }
 
     pub(super) fn devices(&self) -> Vec<Device> {
@@ -178,7 +208,6 @@ impl Session {
                 label: p.channel.label(),
                 named: !p.channel.name.is_empty(),
                 playing: self.live().any(|a| a.number == p.channel.number),
-                level: p.channel.personal.clone(),
             })
             .collect();
         rows.extend(
@@ -190,15 +219,10 @@ impl Session {
                     label: format!("Device {}", a.number),
                     named: false,
                     playing: a.started,
-                    level: a.volume.clone(),
                 }),
         );
         rows.sort_unstable_by_key(|r| r.number);
         rows
-    }
-
-    pub(super) fn accent(&self) -> Rgb {
-        self.desktop_accent.unwrap_or(palette::DEFAULT_ACCENT)
     }
 
     // Negotiating listeners still occupy a slot and can be stopped.
@@ -211,7 +235,15 @@ impl Session {
     }
 
     pub(super) fn active_count(&self) -> usize {
+        // Keep Stop available during the gap, counting each device once.
         self.listeners().count()
+            + self
+                .active
+                .iter()
+                .filter(|old| {
+                    old.holding_route() && !self.listeners().any(|a| a.number == old.number)
+                })
+                .count()
     }
 
     pub(super) fn counts(&self) -> (usize, usize) {
@@ -223,7 +255,7 @@ impl Session {
         match self.live().next() {
             Some(a) if a.applied_rate == Some(128_000) => "rtc",
             Some(a) => &a.codec,
-            None if self.listeners().next().is_some() => "connecting",
+            None if self.active_count() > 0 => "connecting",
             None if self.active.iter().any(|a| a.started) => "stopping",
             None if self.warning.is_some() => "warning",
             None => "idle",
@@ -251,7 +283,8 @@ impl Session {
     pub(super) fn levels(&self) -> [u8; 40] {
         let mut peak = [0; 40];
         for listener in self.live() {
-            for (band, level) in peak.iter_mut().zip(listener.levels) {
+            let levels = *listener.levels.borrow();
+            for (band, level) in peak.iter_mut().zip(levels) {
                 *band = (*band).max(level);
             }
         }
@@ -310,6 +343,11 @@ pub(super) fn stop(state: &State, reason: StopReason<'_>) {
                 StopReason::RemoveDevice(number) => a.number == number,
                 StopReason::Disconnect(ws) => a.ws == *ws || Some(a.number) == removed,
             };
+            if selected && (!matches!(reason, StopReason::Disconnect(_)) || removed.is_some()) {
+                // Only closing the playback socket during an explicit switch
+                // can leave a hold. Removing the pairing always releases it.
+                a.handoff.send_replace(None);
+            }
             if selected && a.sender.take().is_some() {
                 a.detach_frames();
                 a.controls = Default::default();
@@ -369,7 +407,7 @@ pub(super) fn poll(state: &State) -> glib::ControlFlow {
             gtk::main_quit();
             return glib::ControlFlow::Break;
         }
-        let accent = session.accent();
+        let theme = session.desktop_theme;
         let Session {
             pairs,
             active,
@@ -388,9 +426,8 @@ pub(super) fn poll(state: &State) -> glib::ControlFlow {
             if let Some(levels) = pair.channel.sync() {
                 outgoing.push((pair.ws.clone(), levels));
             }
-            if pair.sent_accent.is_some_and(|last| last != accent) {
-                pair.sent_accent = Some(accent);
-                outgoing.push((pair.ws.clone(), format!("accent:{}", palette::hex(accent))));
+            if let Some(message) = pair.theme.update(theme) {
+                outgoing.push((pair.ws.clone(), message));
             }
         }
         let mut index = 0;
@@ -474,7 +511,7 @@ fn admit(
         if let Some(stream) = session
             .active
             .iter()
-            .find(|a| a.token.as_deref() == Some(token))
+            .find(|a| a.token.as_deref() == Some(token) && !a.holding_route())
         {
             return Err(if stream.sender.is_some() {
                 protocol::PAIR_BUSY
@@ -490,7 +527,7 @@ fn admit(
             return Err(protocol::FULL);
         }
     }
-    if session.active.len() >= protocol::MAX_DEVICES {
+    if session.active.iter().filter(|a| !a.holding_route()).count() >= protocol::MAX_DEVICES {
         return Err("Error: Restoring PC audio.");
     }
     Ok(())
@@ -509,21 +546,31 @@ pub(super) fn handle(
         return;
     }
     let mut session = state.borrow_mut();
-    let accent = session.accent();
+    let theme = session.desktop_theme;
     let Session { pairs, active, .. } = &mut *session;
     if let Some(pair) = pairs.iter_mut().find(|p| p.ws == *ws) {
-        if let Some(id) = ping(msg) {
+        if msg == "switch" {
+            // Acknowledge on the pairing socket before the browser tears
+            // down either its WebRTC peer or its Adaptive worker.
+            pair.hold_for_switch(active);
+            drop(session);
+            ws.send_text("switch:ready");
+        } else if msg == "switch:cancel" {
+            for a in active.iter().filter(|a| a.number == pair.channel.number) {
+                a.handoff.send_replace(None);
+            }
+            session.changed();
+        } else if let Some(id) = ping(msg) {
             pair.last = Instant::now();
             drop(session);
             ws.send_text(&format!("pong:{id}"));
-        } else if msg == "theme" && pair.sent_accent.is_none() {
+        } else if let Some(reply) = pair.theme.subscribe(msg, theme) {
             // This page may have been restored from the browser's page cache.
-            pair.sent_accent = Some(accent);
             drop(session);
-            ws.send_text(&format!("accent:{}", palette::hex(accent)));
+            ws.send_text(&reply);
         } else if msg == "now" {
             pair.now.requested = true;
-        } else if let Some(reply) = pair.channel.receive(msg, pair.streaming(active)) {
+        } else if let Some(reply) = pair.channel.receive(msg) {
             if msg.starts_with("name:") {
                 session.device_revision += 1;
             }
@@ -628,7 +675,7 @@ pub(super) fn handle(
             last: Instant::now(),
             stopped: false,
             udp_timeout: None,
-            sent_accent: None,
+            theme: ThemeSubscription::default(),
             now: Default::default(),
         });
         drop(session);
@@ -676,13 +723,14 @@ pub(super) fn handle(
     };
     let mode = msg.to_owned();
     let (sender, rx) = tokio::sync::mpsc::channel(2);
-    #[allow(deprecated)]
-    let (tx, frames) =
-        glib::MainContext::sync_channel(glib::Priority::DEFAULT, if video { 8 } else { 40 });
+    let (handoff, hold) = tokio::sync::watch::channel(None);
+    let (tx, frames) = tokio::sync::mpsc::channel(if video { 8 } else { 40 });
     let rtp = protocol::opus_bitrate(msg).map(|_| Arc::new(network::RtpMonitor::default()));
     let stages = Arc::new(network::Stages::default());
+    let (levels_tx, levels) = tokio::sync::watch::channel([0; 40]);
     let capture = Capture {
         engine: session.engine.clone(),
+        levels: levels_tx,
         low_power: session.low_power.clone(),
         stages: stages.clone(),
         volume: volume.clone(),
@@ -694,9 +742,10 @@ pub(super) fn handle(
         priority,
         rtp: rtp.clone(),
     };
+    let epoch = Instant::now();
     let worker = thread::spawn(move || {
         let mut warnings = Vec::new();
-        let result = capture::stream(&mode, capture, rx, &tx, &mut warnings);
+        let result = capture::stream(&mode, capture, rx, hold, &tx, &mut warnings);
         (result, warnings)
     });
     if session.active.is_empty() {
@@ -715,8 +764,7 @@ pub(super) fn handle(
         report_busy: false,
         controls: Default::default(),
         volume,
-        levels: [0; 40],
-        new_levels: false,
+        levels,
         udp_fallback,
         started: rtp.is_none(),
         stages,
@@ -733,53 +781,68 @@ pub(super) fn handle(
         applied_rate: None,
         native,
         sharing: None,
-        frames: None,
+        frames: Some(glib::MainContext::default().spawn_local(deliver_frames(
+            Rc::downgrade(state),
+            ws.clone(),
+            sync,
+            epoch,
+            frames,
+        ))),
         ws: ws.clone(),
         sender: Some(sender),
+        handoff,
+        superseded: false,
         flow: flow::Flow::new(video),
         worker,
         last: Instant::now(),
     });
-    drop(session);
-    let weak = Rc::downgrade(state);
-    let socket = ws.clone();
-    let epoch = Instant::now();
+}
+
+async fn deliver_frames(
+    weak: Weak<RefCell<Session>>,
+    socket: Socket,
+    sync: bool,
+    epoch: Instant,
+    mut frames: tokio::sync::mpsc::Receiver<Frame>,
+) {
     let mut stamp = Vec::<u8>::new();
-    let id = frames.attach(None, move |frame| {
+    while let Some(frame) = frames.recv().await {
         let Some(st) = weak.upgrade() else {
-            return glib::ControlFlow::Break;
+            break;
         };
         if socket.state() != WebsocketState::Open {
-            if let Some(a) = st.borrow_mut().active.iter_mut().find(|a| a.ws == socket) {
-                a.frames = None;
-            }
-            return glib::ControlFlow::Break;
+            break;
         }
         match frame {
-            Frame::WebRtcStarted => {
+            Frame::CaptureStarted => {
                 let mut session = st.borrow_mut();
                 let target = session.sharing.target();
                 let Session { active, pairs, .. } = &mut *session;
                 if let Some(a) = active.iter_mut().find(|a| a.ws == socket) {
-                    if let Some(pair) = pairs.iter_mut().find(|p| p.channel.number == a.number) {
-                        pair.udp_timeout = None;
+                    let number = a.number;
+                    if a.rtp.is_some() {
+                        if let Some(pair) = pairs.iter_mut().find(|p| p.channel.number == number) {
+                            pair.udp_timeout = None;
+                        }
+                        a.started = true;
+                        a.controls.started(target);
                     }
-                    a.started = true;
-                    a.controls.started(target);
+                    if !a.superseded {
+                        for old in active
+                            .iter()
+                            .filter(|old| old.number == number && old.holding_route())
+                        {
+                            old.handoff.send_replace(None);
+                        }
+                    }
                     session.device_revision += 1;
                     session.changed();
-                }
-            }
-            Frame::Levels(levels) => {
-                if let Some(a) = st.borrow_mut().active.iter_mut().find(|a| a.ws == socket) {
-                    a.levels = levels;
-                    a.new_levels = true;
                 }
             }
             Frame::Audio(packet, skipped, missing) => {
                 let mut session = st.borrow_mut();
                 let Some(a) = session.active.iter_mut().find(|a| a.ws == socket) else {
-                    return glib::ControlFlow::Break;
+                    break;
                 };
                 a.flow.skip_audio(skipped, missing);
                 let ready = a.flow.write_packet(
@@ -813,7 +876,7 @@ pub(super) fn handle(
                     if request_ack {
                         socket.send_text("ack?");
                     }
-                    return glib::ControlFlow::Continue;
+                    continue;
                 }
                 // libsoup copies the bytes before returning. Only the main thread owns the socket.
                 unsafe {
@@ -835,13 +898,5 @@ pub(super) fn handle(
                 socket.send_text(&format!("bitrate:{rate}"));
             }
         }
-        glib::ControlFlow::Continue
-    });
-    state
-        .borrow_mut()
-        .active
-        .iter_mut()
-        .find(|a| a.ws == *ws)
-        .unwrap()
-        .frames = Some(id);
+    }
 }

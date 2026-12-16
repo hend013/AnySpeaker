@@ -3,3 +3,4 @@
 *.wasm binary
 docs/demo/anyspeaker.gif binary export-ignore
 docs/demo/anyspeaker.mp4 binary export-ignore
+docs/demo/*.png export-ignore

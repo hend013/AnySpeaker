@@ -88,8 +88,8 @@ fn serve(
     native: gtk::CheckButton,
     priority: gtk::CheckButton,
 ) -> soup::Server {
-    serve_page(origin, local, path, state, native, priority, |accent| {
-        player::themed_page(&glib::host_name(), accent)
+    serve_page(origin, local, path, state, native, priority, |theme| {
+        player::themed_page(&glib::host_name(), theme)
     })
 }
 
@@ -100,7 +100,7 @@ fn serve_page(
     state: State,
     native: gtk::CheckButton,
     priority: gtk::CheckButton,
-    page: impl Fn(palette::Rgb) -> String + 'static,
+    page: impl Fn(player::Theme) -> String + 'static,
 ) -> soup::Server {
     let server: soup::Server = glib::Object::new();
     // The same icon also fills the phone's lock screen when a cover is missing.
@@ -134,7 +134,7 @@ fn serve_page(
         } else {
             let mut session = visits.borrow_mut();
             session.page_opened = true;
-            rendered = page(session.accent());
+            rendered = page(session.desktop_theme);
             ("text/html; charset=utf-8", rendered.as_bytes())
         };
         msg.set_response(Some(mime), soup::MemoryUse::Copy, data)
@@ -306,7 +306,6 @@ fn start() -> Result<()> {
     let local = std::net::SocketAddrV4::new(ip, protocol::PORT);
     let (origin, url) = connection::pairing_link(local.into(), &path);
     let state = State::default();
-    let _volume = state.borrow().master.watch();
     let native = ui::direct_capture_option();
     let priority = ui::wifi_priority_option();
     let server = serve(
@@ -330,7 +329,7 @@ fn start() -> Result<()> {
     let _indicator = ui::indicator(&window).map_err(|e| eprintln!("Tray icon unavailable: {e}"));
     for sig in [2, 15] {
         let st = state.clone();
-        glib::unix_signal_add_local_once(sig, move || session::request_quit(&st));
+        glib_unix::unix_signal_add_local_once(sig, move || session::request_quit(&st));
     }
     let monitor = monitor_session(&state);
     gtk::main();
@@ -372,6 +371,7 @@ fn lan_uses_a_private_ethernet_or_wifi_address() {
     let iface = |name: &str, ip: &str| Interface {
         name: name.into(),
         index: None,
+        mac_addr: None,
         addr: IfAddr::V4(Ifv4Addr {
             ip: ip.parse().unwrap(),
             netmask: Ipv4Addr::new(255, 255, 255, 0),

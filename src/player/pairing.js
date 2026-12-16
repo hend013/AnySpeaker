@@ -1,10 +1,11 @@
 // A pairing lasts for this page's connection, independently of a stream.
 // Never put the token in a URL, browser storage, or a diagnostics report.
-const pairedStatus = 'Paired with ' + computerName;
-const pairingLost = 'Disconnected. Select Play to pair again or scan the latest QR code.';
-const slotsFull = 'All device slots are in use. Disconnect a device on the PC or close another player page, then select Play.';
-let autoStart = true;
-let pairSocket, pairToken, pairBeat, mixerTimer, pendingPlay = false;
+const pairedStatus = document.querySelector('#pairedTemplate').content.firstElementChild;
+const closedStatus = document.querySelector('#closedTemplate').content.firstElementChild;
+const pairingLost = 'Disconnected';
+const slotsFull = 'All device slots are in use. Disconnect a device on the PC or close another player page, then try again.';
+let linkClosed = false;
+let pairSocket, pairToken, pairBeat, pendingPlay = null;
 let ticket, recovery, retryPair, recoveryDeadline, probeNetwork;
 
 // A single optional field moves into Settings for editing during playback.
@@ -32,36 +33,43 @@ deviceName.onkeydown = event => {
 };
 
 function finishPairing() {
-  clearTimeout(mixerTimer);
-  mixerTimer = null;
   if (recovery) {
     clearRecovery();
-    // Always use resume so a desktop Stop crossing the mixer reply wins.
+    // Always use resume so a desktop Stop crossing the rejoin reply wins.
     if (document.hidden) return stop(pairedStatus);
     attempts = 0;
     return play(true, 2);
   }
-  // Only a fresh visible page may start itself. A tap before the mixer
-  // reply takes precedence, including a second tap to cancel it.
-  const first = autoStart;
-  autoStart = false;
+  // Pairing alone never starts audio. Honour a Start Stream or Reconnect
+  // and Resume request made while the pairing reply was in flight.
   if (pendingPlay) {
-    pendingPlay = false;
-    if (document.hidden) stop(pairedStatus);
-    else play(false);
-  } else if (first && !document.hidden && !options.open && document.activeElement !== deviceName) {
-    tryAutoplay();
+    pendingPlay = null;
+    if (document.hidden) return stop(pairedStatus);
+    return play(false);
   }
+  info.replaceChildren(pairedStatus);
 }
 
-function openSocket() {
-  const socket = new WebSocket(
-      'ws://' + location.host + location.pathname.slice(0, -1) + '-stream', 'anyspeaker-v3');
+function openSocket(stream) {
+  const url = 'ws://' + location.host + location.pathname.slice(0, -1) + '-stream';
+  const protocol = 'anyspeaker-v3';
+  let socket;
+  if (stream && workerEnabled) {
+    try {
+      socket = workerSocket(url, protocol, codec.value, stream.video);
+    } catch {
+      workerEnabled = false;
+    }
+  }
+  socket ??= new WebSocket(url, protocol);
   socket.onclose = ({code}) => {
     if (socket !== pairSocket && socket !== ws) return;
     // Disconnect closes both sockets. Whichever arrives first cancels all retries.
-    if (code === 4002) return unpair('Disconnected by PC. Select Play to pair again.');
+    if (code === 4002) return unpair('Disconnected by PC');
     if (socket === pairSocket) {
+      // The desktop retires the private link on quit. A policy rejection
+      // also needs a fresh link, unlike a dropped Wi-Fi connection.
+      if (code === 1001 || code === 1008) return unpair(closedStatus);
       // GTK closes an expired heartbeat cleanly if the link has just
       // recovered. The reference server may drop the socket instead.
       if (code === 1000 || code === 1006) return pairingInterrupted();
@@ -74,9 +82,10 @@ function openSocket() {
 }
 
 function closePair() {
+  cancelSwitch();
+  pendingSwitches = 0;
   clearInterval(pairBeat);
-  clearTimeout(mixerTimer);
-  probeNetwork = mixerTimer = pairToken = null;
+  probeNetwork = pairToken = null;
   if (pairSocket) {
     pairSocket.onopen = pairSocket.onmessage = pairSocket.onclose = null;
     pairSocket.close();
@@ -91,14 +100,17 @@ function clearRecovery() {
 }
 
 function unpair(message) {
+  if (linkClosed) return;
+  // Offer a fresh pairing once. If it cannot reach the PC, point the
+  // listener to the current QR code instead of offering the same retry.
+  linkClosed = message === closedStatus || (pendingPlay === 'reconnect' && message === pairingLost);
   clearRecovery();
   closePair();
   ticket = null;
   deviceName.value = '';
   sentName = null;
   pendingNames = 0;
-  resetMixer();
-  stop(message);
+  stop(linkClosed ? closedStatus : message);
 }
 
 // A ticket is scoped to one page and one interrupted playback session.
@@ -117,11 +129,8 @@ function pairingInterrupted() {
   }
   ticket = null;
   closePair();
-  clearTimeout(volumeTimer);
-  volumeTimer = null;
   if (pendingNames) sentName = null; // Retry an unacknowledged edit on rejoin.
-  pendingNames = levelRequest = 0;
-  mixerReady = false;
+  pendingNames = 0;
   info.textContent = 'Reconnecting…';
   clearTimeout(retryPair);
   retryPair = setTimeout(retryRecovery, 1000);
@@ -145,14 +154,16 @@ window.ononline = networkChanged;
 navigator.connection?.addEventListener?.('change', networkChanged);
 
 function pair() {
-  if (pairSocket) return;
-  info.textContent = recovery ? 'Reconnecting…' : 'Pairing…';
+  if (pairSocket || linkClosed) return;
+  info.textContent = recovery || pendingPlay === 'reconnect' ? 'Reconnecting…' : 'Pairing…';
   let socket;
   try {
     socket = pairSocket = openSocket();
   } catch {
     return pairingInterrupted();
   }
+  // A page restored from the browser cache starts a new idle pairing.
+  if (!recovery && !pendingPlay) setAction(startLabel);
   let lastReply = performance.now(), pingId = 0, acknowledged = 0;
   socket.onopen = () => {
     if (socket === pairSocket) socket.send(recovery ? 'rejoin:' + recovery.ticket : 'pair');
@@ -162,21 +173,17 @@ function pair() {
     if (!pairToken && typeof data === 'string' && /^paired:[0-9a-f]{32}$/.test(data)) {
       pairToken = data.slice(7);
       lastReply = performance.now();
-      socket.send('theme');
-      socket.send('mixer');
       socket.send('now');
       socket.send('reconnect');
+      socket.send('appearance');
       if (!deviceName.value || document.activeElement !== deviceName) saveDeviceName();
-      info.textContent = pairedStatus;
-      // Wait briefly for the PC's starting level. Heartbeats and playback
-      // must still work if the mixer snapshot is delayed.
-      mixerTimer = setTimeout(() => {
-        if (socket === pairSocket) finishPairing();
-      }, 1200);
+      finishPairing();
+    } else if (pairToken && data === 'switch:ready') {
+      switchReady();
     } else if (pairToken && typeof data === 'string' && /^reconnect:[0-9a-f]{32}$/.test(data)) {
       ticket = data.slice(10);
-    } else if (pairToken && typeof data === 'string' && data.startsWith('mix:')) {
-      if (receiveMix(data) && mixerTimer) finishPairing();
+    } else if (pairToken && typeof data === 'string' && data.startsWith('appearance:')) {
+      updateAppearance(data);
     } else if (pairToken && typeof data === 'string' && data.startsWith('now:')) {
       mediaView.update(data.slice(4));
     } else if (pairToken && typeof data === 'string' && data.startsWith('cover:')) {
@@ -187,8 +194,6 @@ function pair() {
       if (!pendingNames && deviceName.value === sentName) {
         deviceName.value = sentName = data.slice(6);
       }
-    } else if (pairToken && typeof data === 'string' && data.startsWith('accent:')) {
-      setDesktopAccent(data.slice(7));
     } else if (pairToken && typeof data === 'string' && /^pong:\d+$/.test(data)) {
       // A delayed reply may arrive after another ping has gone out.
       const id = Number(data.slice(5));
@@ -199,6 +204,7 @@ function pair() {
     } else if (typeof data === 'string' && data.startsWith('Error: ')) {
       if (recovery && data === 'Error: Device already streaming.') return pairingInterrupted();
       if (recovery) return unpair(pairingLost);
+      if (data === 'Error: Pairing expired.') return unpair(pairingLost);
       unpair(data === 'Error: All device slots are in use.' ? slotsFull : data.slice(7));
     }
   };
@@ -214,7 +220,7 @@ function pair() {
 
 window.onpagehide = () => {
   optedIn = share.checked = false;
-  unpair('Disconnected.');
+  unpair(pairingLost);
 };
 window.onpageshow = event => {
   if (event.persisted) pair();

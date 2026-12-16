@@ -81,21 +81,29 @@ fn menu_row(label: &str, image: &impl IsA<gtk::Widget>) -> gtk::Button {
 fn audio_source(window: &gtk::Window, popover: &gtk::Popover, state: State) -> gtk::Button {
     let button = gtk::Button::new();
     button.set_widget_name("audio-source");
-    let label = gtk::Label::new(Some("Audio source · All applications"));
-    label.set_xalign(0.);
+    let row = gtk::Box::new(Orientation::Horizontal, 8);
+    let caption = gtk::Label::new(Some("Audio source"));
+    caption.style_context().add_class("source-caption");
+    row.add(&caption);
+    let label = gtk::Label::new(Some("All applications"));
+    label.set_xalign(1.);
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    label.set_max_width_chars(30);
-    button.add(&label);
+    label.set_max_width_chars(18);
+    row.pack_start(&label, true, true, 0);
+    row.add(&crate::ui::symbol("go-next-symbolic", 16));
+    button.add(&row);
     let idle = move || matches!(state.borrow().status(), "idle" | "warning");
     let available = idle.clone();
     let source = button.clone();
     popover.connect_show(move |_| {
         let selected = SELECTED.lock().unwrap().clone();
         let name = selected.as_ref().map_or("All applications", |a| &a.name);
-        label.set_text(&format!(
-            "Audio source · {}",
-            crate::mixer::clean_name(name)
-        ));
+        let name = crate::mixer::clean_name(name);
+        label.set_text(&name);
+        label.set_tooltip_text(Some(&name));
+        if let Some(accessible) = source.accessible() {
+            accessible.set_name(&format!("Audio source, {name}"));
+        }
         source.set_sensitive(available());
         source.set_tooltip_text(Some(if source.is_sensitive() {
             "Choose all applications or one app that is playing audio."
@@ -150,6 +158,7 @@ fn audio_source(window: &gtk::Window, popover: &gtk::Popover, state: State) -> g
 pub fn button(
     window: &gtk::Window,
     native: &gtk::CheckButton,
+    priority: &gtk::CheckButton,
     state: State,
     url: &str,
     notice: &gtk::Label,
@@ -161,8 +170,7 @@ pub fn button(
     if let Some(accessible) = button.accessible() {
         accessible.set_name("Settings");
     }
-    let icon = gtk::Image::from_icon_name(Some("emblem-system-symbolic"), gtk::IconSize::Button);
-    icon.set_pixel_size(18);
+    let icon = crate::ui::symbol("emblem-system-symbolic", 22);
     button.set_image(Some(&icon));
     button.set_always_show_image(true);
     button.set_valign(Align::Center);
@@ -171,8 +179,25 @@ pub fn button(
     popover.set_widget_name("settings-menu");
     popover.set_position(gtk::PositionType::Bottom);
     popover.set_constrain_to(gtk::PopoverConstraint::None);
-    let menu = gtk::Box::new(Orientation::Vertical, 4);
-    menu.set_border_width(10);
+    let content = gtk::Box::new(Orientation::Vertical, 0);
+    content.set_widget_name("settings-content");
+    let header = gtk::Box::new(Orientation::Horizontal, 12);
+    let title = gtk::Label::new(Some("Settings"));
+    title.set_widget_name("settings-title");
+    header.add(&title);
+    let done = gtk::Button::with_label("Done");
+    done.set_widget_name("settings-done");
+    let popup = popover.downgrade();
+    done.connect_clicked(move |_| {
+        if let Some(popup) = popup.upgrade() {
+            popup.popdown();
+        }
+    });
+    header.pack_end(&done, false, false, 0);
+    content.add(&header);
+    content.add(&gtk::Separator::new(Orientation::Horizontal));
+    let menu = gtk::Box::new(Orientation::Vertical, 2);
+    content.add(&crate::ui::scrollable(&menu, 650, 144));
     let heading = |text: &str| {
         let label = gtk::Label::new(Some(text));
         label.set_xalign(0.);
@@ -181,6 +206,7 @@ pub fn button(
     };
     menu.add(&heading("Privacy"));
     let share = gtk::CheckButton::with_label(crate::now::LABEL);
+    crate::ui::switch_row(&share);
     share.set_widget_name("share-now-playing");
     share.set_active(state.borrow().sharing.enabled());
     let session = state.clone();
@@ -197,12 +223,14 @@ pub fn button(
     menu.add(&heading("Advanced capture"));
     menu.add(&audio_source(window, &popover, state.clone()));
     let low_power = gtk::CheckButton::with_label("Low power mode");
+    crate::ui::switch_row(&low_power);
     low_power.set_widget_name("low-power");
     low_power.set_tooltip_text(Some("Reduce visualiser updates and encoder effort."));
     let enabled = state.borrow().low_power.clone();
     low_power.set_active(enabled.load(Ordering::Relaxed));
     low_power.connect_toggled(move |button| enabled.store(button.is_active(), Ordering::Relaxed));
     menu.add(&low_power);
+    crate::ui::switch_row(native);
     menu.add(native);
     let hint = gtk::Label::new(Some(if crate::is_flatpak() {
         "Flatpak uses PulseAudio capture."
@@ -210,6 +238,7 @@ pub fn button(
         "Stop playback to change capture."
     }));
     hint.set_no_show_all(true);
+    hint.set_xalign(0.);
     hint.style_context().add_class("caption");
     native
         .bind_property("sensitive", &hint, "visible")
@@ -219,7 +248,10 @@ pub fn button(
     menu.add(&hint);
     menu.add(&gtk::Separator::new(Orientation::Horizontal));
 
-    menu.add(&heading("AnySpeaker"));
+    menu.add(&heading("Network"));
+    crate::ui::switch_row(priority);
+    priority.set_widget_name("wifi-priority");
+    menu.add(priority);
     let help = menu_item("Set up firewall…", "network-wireless-symbolic");
     help.set_widget_name("firewall-setup");
     let parent = window.downgrade();
@@ -246,6 +278,7 @@ pub fn button(
         });
     });
     menu.add(&help);
+    menu.add(&gtk::Separator::new(Orientation::Horizontal));
     let folder = session::diagnostics_directory();
     let logs = menu_item("Open diagnostics folder", "folder-open-symbolic");
     logs.set_widget_name("open-diagnostics");
@@ -266,7 +299,6 @@ pub fn button(
         });
     });
     menu.add(&logs);
-    menu.add(&gtk::Separator::new(Orientation::Horizontal));
     shortcuts_icon.set_widget_name("shortcuts-icon");
     for (item, task) in [
         (
@@ -329,8 +361,8 @@ pub fn button(
     version.set_halign(Align::Center);
     version.set_tooltip_text(Some("Open hend013/AnySpeaker on GitHub"));
     menu.add(&version);
-    menu.show_all();
-    popover.add(&menu);
+    content.show_all();
+    popover.add(&content);
     button.set_popover(Some(&popover));
     (button, logs, help)
 }
@@ -963,6 +995,7 @@ fn capture_settings() {
     let (settings, _, _) = button(
         &parent,
         &native,
+        &crate::ui::wifi_priority_option(),
         state.clone(),
         "http://127.0.0.1/",
         &gtk::Label::new(None),

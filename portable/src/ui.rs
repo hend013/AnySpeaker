@@ -1,5 +1,3 @@
-#[cfg(test)]
-use crate::mixer::Level;
 use crate::{
     palette::Palette,
     player::{HEADER_DARK, HEADER_LIGHT, ICON, PAIRING_HINT},
@@ -158,13 +156,16 @@ fn visualizer(ui: &mut egui::Ui, levels: &mut [f32; 40], target: [u8; 40], palet
 }
 
 impl eframe::App for Window {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        self.draw(ctx)
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.draw(ui)
     }
 }
 
 impl Window {
-    fn draw(&mut self, ctx: &egui::Context) {
+    fn draw(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx();
+        self.control
+            .set_system_dark(ctx.system_theme() == Some(egui::Theme::Dark));
         self.theme.update(ctx, self.control.appearance());
         let state = self.control.snapshot();
         let active = state.playing.is_some();
@@ -175,7 +176,9 @@ impl Window {
         } else {
             200
         }));
-        egui::CentralPanel::default().show(ctx, |ui| {
+        // The root Ui was created before the live theme update.
+        ui.reset_style();
+        egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -187,8 +190,13 @@ impl Window {
         if prefs != state.preferences {
             self.control.configure(prefs);
         }
-        self.settings
-            .show(ctx, &self.control, &state, &self.link, &self.theme.colors);
+        self.settings.show(
+            ui.ctx(),
+            &self.control,
+            &state,
+            &self.link,
+            &self.theme.colors,
+        );
     }
 
     fn desktop(
@@ -295,7 +303,7 @@ impl Window {
         } else if state.streaming == 1 {
             "Select Stop here or Stop Stream in the browser."
         } else {
-            "Tap Play on a paired device to listen."
+            "Tap Start Stream on a paired device."
         };
         ui.label(RichText::new(hint).size(14.).weak());
         ui.add_space(12.);
@@ -308,13 +316,16 @@ impl Window {
             &self.control,
             &self.theme.colors,
         );
-        if let Some(number) = mixer(ui, state) {
+        if let Some(number) = device_list(ui, state) {
             self.control.disconnect(number);
         }
     }
 }
 
-fn mixer(ui: &mut egui::Ui, state: &Status) -> Option<u64> {
+fn device_list(ui: &mut egui::Ui, state: &Status) -> Option<u64> {
+    if state.devices.is_empty() {
+        return None;
+    }
     let mut disconnect = None;
     ui.add_space(8.);
     ui.allocate_ui_with_layout(
@@ -322,27 +333,21 @@ fn mixer(ui: &mut egui::Ui, state: &Status) -> Option<u64> {
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             ui.separator();
-            volume_row(ui, "Master volume", state.master.get(), |v| {
-                state.master.set(v)
-            });
-            if !state.devices.is_empty() {
-                ui.add_space(6.);
-                ui.strong("Connected devices");
-                egui::ScrollArea::vertical()
-                    .id_salt("device-volumes")
-                    .min_scrolled_height(165.)
-                    .max_height(165.)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for device in &state.devices {
-                            ui.push_id(device.number, |ui| {
-                                if device_row(ui, device).clicked() {
-                                    disconnect = Some(device.number);
-                                }
-                            });
-                        }
-                    });
-            }
+            ui.strong("Connected devices");
+            egui::ScrollArea::vertical()
+                .id_salt("connected-devices")
+                .min_scrolled_height(165.)
+                .max_height(165.)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for device in &state.devices {
+                        ui.push_id(device.number, |ui| {
+                            if device_row(ui, device).clicked() {
+                                disconnect = Some(device.number);
+                            }
+                        });
+                    }
+                });
         },
     );
     disconnect
@@ -350,9 +355,7 @@ fn mixer(ui: &mut egui::Ui, state: &Status) -> Option<u64> {
 
 fn device_row(ui: &mut egui::Ui, device: &Device) -> egui::Response {
     ui.separator();
-    volume_row(ui, &device.label, device.level.get(), |v| {
-        device.level.set(v)
-    });
+    ui.add(egui::Label::new(RichText::new(&device.label).strong()).truncate());
     let status = if device.streaming {
         "Streaming"
     } else {
@@ -367,32 +370,6 @@ fn device_row(ui: &mut egui::Ui, device: &Device) -> egui::Response {
         .inner
     })
     .inner
-}
-
-fn volume_row(ui: &mut egui::Ui, name: &str, percent: u8, edit: impl FnOnce(u8)) {
-    ui.horizontal(|ui| {
-        let title = ui
-            .allocate_ui_with_layout(
-                Vec2::new(124., 20.),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.add(egui::Label::new(RichText::new(name).strong()).truncate())
-                        .id
-                },
-            )
-            .inner;
-        let mut value = percent.min(100);
-        ui.spacing_mut().slider_width = 115.;
-        let slider = egui::Slider::new(&mut value, 0..=100)
-            .show_value(false)
-            .trailing_fill(true);
-        // Only write on a user edit. Painting an idle row must not override a
-        // browser update or mark its initial level as already configured.
-        if ui.add(slider).labelled_by(title).changed() {
-            edit(value);
-        }
-        ui.monospace(format!("{percent}%"));
-    });
 }
 
 fn readings(ui: &mut egui::Ui, tcp: crate::transport::Snapshot) {
@@ -422,7 +399,7 @@ fn controls(
         let label = if just_copied {
             "Link copied"
         } else {
-            "Copy private link"
+            "Copy Share Link"
         };
         if action(
             ui,
@@ -504,9 +481,9 @@ mod tests {
     fn draw(
         ctx: &egui::Context,
         events: Vec<Event>,
-        ui: impl FnMut(&egui::Context),
+        ui: impl FnMut(&mut egui::Ui),
     ) -> std::collections::HashMap<String, Pos2> {
-        let output = ctx.run(
+        let output = ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen()),
                 events,
@@ -551,16 +528,19 @@ mod tests {
             window
                 .control
                 .set_appearance(crate::appearance::Preferences { dark, accent });
-            let output = ctx.run(
+            let output = ctx.run_ui(
                 RawInput {
                     screen_rect: Some(screen()),
                     system_theme: Some(egui::Theme::from_dark_mode(system_dark)),
                     ..Default::default()
                 },
-                |ctx| window.draw(ctx),
+                |ui| window.draw(ui),
             );
             let p = Palette::new(dark.unwrap_or(system_dark), accent);
-            let visuals = &ctx.style().visuals;
+            let browser = window.control.browser_theme();
+            assert_eq!(browser.dark, p.dark);
+            assert_eq!(browser.accent, p.accent);
+            let visuals = &ctx.global_style().visuals;
             let logo = if dark.unwrap_or(system_dark) {
                 window.header.dark.id()
             } else {
@@ -607,8 +587,8 @@ mod tests {
         let mut state = window.control.snapshot();
         state.paired = 1;
         let mut render = |state: &Status, events| {
-            draw(&ctx, events, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            draw(&ctx, events, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         let mut prefs = state.preferences;
                         window.desktop(ui, state, &mut prefs, true);
@@ -618,7 +598,7 @@ mod tests {
         };
         let idle = render(&state, vec![]);
         assert!(idle.contains_key("1 paired · 0 streaming"));
-        assert!(!idle.contains_key("Copy private link"));
+        assert!(!idle.contains_key("Copy Share Link"));
         state.playing = Some("rtc".into());
         state.connecting = 1;
         let connecting = render(&state, vec![]);
@@ -633,19 +613,19 @@ mod tests {
         render(&state, click(live["Add device"]));
         let adding = render(&state, vec![]);
         assert!(adding.contains_key("Hide QR code"));
-        assert!(adding.contains_key("Copy private link"));
+        assert!(adding.contains_key("Copy Share Link"));
         state.paired = 2;
         state.streaming = 2;
         let joined = render(&state, vec![]);
         assert!(joined.contains_key("2 paired · 2 streaming"));
-        assert!(!joined.contains_key("Copy private link"));
+        assert!(!joined.contains_key("Copy Share Link"));
         assert!(joined.contains_key("Stop all"));
         state.paired = crate::protocol::MAX_DEVICES;
         assert!(!render(&state, vec![]).contains_key("Add device"));
     }
 
     #[test]
-    fn mixer_distinguishes_matching_names_and_retains_personal_levels() {
+    fn device_list_distinguishes_matching_names_without_volume_controls() {
         let ctx = egui::Context::default();
         let mut state = Control::new().snapshot();
         for number in [3, 7] {
@@ -654,20 +634,19 @@ mod tests {
                 label: "Kitchen".into(),
                 remote: [192, 168, 101, 120].into(),
                 streaming: number == 3,
-                level: Level::default(),
             });
         }
         let clicked = std::cell::Cell::new(None);
         let render = |events| {
-            draw(&ctx, events, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.vertical_centered(|ui| clicked.set(mixer(ui, &state)));
+            draw(&ctx, events, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.vertical_centered(|ui| clicked.set(device_list(ui, &state)));
                 });
             })
         };
         let labels = render(vec![]);
+        assert!(!labels.contains_key("Master volume"));
         for label in [
-            "Master volume",
             "Connected devices",
             "Kitchen",
             "#3 · Streaming · 192.168.101.120",
@@ -679,17 +658,7 @@ mod tests {
                 "Missing {label} from {labels:?}"
             );
         }
-        state.devices[1].level.set(35);
-        let labels = render(vec![]);
-        assert!(labels.contains_key("35%"));
-        // Click in the track immediately to the left of the second percentage.
-        let mut press = click(labels["35%"] - Vec2::new(78., 0.));
-        let release = press.pop().unwrap();
-        render(press);
-        render(vec![release]);
-        assert_ne!(state.devices[1].level.get(), 35);
-        assert_eq!(state.devices[0].level.get(), 100);
-        assert_eq!(state.master.get(), 100);
+        assert!(!labels.contains_key("100%"));
         // The duplicate button text in the map refers to the last row.
         render(click(labels["Disconnect"]));
         assert_eq!(clicked.get(), Some(7));
@@ -699,14 +668,11 @@ mod tests {
     fn desktop_menu_and_connection_help() {
         let ctx = egui::Context::default();
         let mut window = window(&ctx);
-        let mut render = |events| draw(&ctx, events, |ctx| window.draw(ctx));
+        let mut render = |events| draw(&ctx, events, |ui| window.draw(ui));
         let home = render(vec![]);
-        for label in [
-            "Request Wi-Fi priority",
-            "Copy private link",
-            "Master volume",
-            "⚙",
-        ] {
+        assert!(!home.contains_key("Master volume"));
+        assert!(!home.contains_key("Connected devices"));
+        for label in ["Request Wi-Fi priority", "Copy Share Link", "⚙"] {
             assert!(screen().contains(home[label]), "Missing visible {label}");
         }
         render(click(home["Request Wi-Fi priority"]));

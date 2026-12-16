@@ -215,9 +215,9 @@ impl Settings {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        let modal = egui::Modal::new("settings-dialog".into())
+        let modal = egui::Modal::new(egui::Id::unique("settings-dialog"))
             .frame(
-                egui::Frame::popup(&ctx.style())
+                egui::Frame::popup(&ctx.global_style())
                     .inner_margin(16.)
                     .corner_radius(14.),
             )

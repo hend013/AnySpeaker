@@ -1,13 +1,13 @@
 // Decode a single 10 ms, 192 kbps CBR Opus frame. Fetch from the private
 // page only on demand. Reuse the compiled module, never the decoder state.
 let musicModule;
-async function loadMusic(){
+async function loadMusicModule(){
   if(!musicModule){
     const response=await fetch('opus.wasm?v=1',{cache:'no-store'});
     if(!response.ok)throw Error('Decoder unavailable');
     musicModule=await WebAssembly.compile(await response.arrayBuffer());
   }
-  return new MusicDecoder(musicModule);
+  return musicModule;
 }
 class MusicDecoder {
   constructor(module){
